@@ -53,9 +53,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        include:
+          # rustc 1.101.0 stops with an internal compiler error on the
+          # `numpy` crate on Windows.
+          - { os: windows-latest, toolchain: "1.92" }
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain || 'stable' }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: python

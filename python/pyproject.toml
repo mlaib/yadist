@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "yadist"
-version = "0.1.0"
+version = "0.1.1"
 description = "Exact pairwise distances and k-nearest neighbors with bounded memory"
 authors = [{ name = "Mohamed Laib" }]
 requires-python = ">=3.9"

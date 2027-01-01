@@ -11,7 +11,7 @@ import numpy as np
 from . import _core
 
 __all__ = ["knn", "pdist", "cdist", "simd_path"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 _UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
 

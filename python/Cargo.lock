@@ -46,23 +46,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "exactdist"
-version = "0.1.0"
-dependencies = [
- "memmap2",
- "rayon",
-]
-
-[[package]]
-name = "exactdist-python"
-version = "0.1.0"
-dependencies = [
- "exactdist",
- "numpy",
- "pyo3",
-]
-
-[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -336,3 +319,20 @@ name = "unindent"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2734a9ebeb5b6c72e53d2d1ef57ad41d1a4a9940fc87439f194d6f007da1bc34"
+
+[[package]]
+name = "yadist"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+ "rayon",
+]
+
+[[package]]
+name = "yadist-python"
+version = "0.1.0"
+dependencies = [
+ "numpy",
+ "pyo3",
+ "yadist",
+]

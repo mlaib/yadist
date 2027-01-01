@@ -1,0 +1,23 @@
+[package]
+name = "yadistr"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+authors = ["Mohamed Laib"]
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+name = "yadistr"
+
+[dependencies]
+extendr-api = "0.8"
+yadist = { path = "../../../../crates/yadist" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[workspace]

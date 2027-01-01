@@ -2,7 +2,7 @@
 //!
 //! Each kernel computes a 6 x 16 block of dot products (6 queries, a strip of
 //! 16 reference points) and compares each value with a threshold, as the
-//! search of exactdist does. All threads read one shared tile of reference
+//! search of yadist does. All threads read one shared tile of reference
 //! points; each thread has its own block of queries.
 //!
 //! Usage: kernel_bench [dimensions] [threads] [seconds]
@@ -61,7 +61,7 @@ mod x86 {
     use super::{Data, QG, RS};
     use std::arch::x86_64::*;
 
-    /// float32, the kernel of exactdist: 12 registers, fused multiply-add.
+    /// float32, the kernel of yadist: 12 registers, fused multiply-add.
     #[target_feature(enable = "avx2,fma")]
     pub unsafe fn f32_fma(q: &Data, r: &Data, g: usize, t: usize) -> u32 {
         let d = r.d;
@@ -148,7 +148,7 @@ mod arm {
     use super::{Data, QG, RS};
     use std::arch::aarch64::*;
 
-    /// float32, the NEON kernel of exactdist: 24 registers.
+    /// float32, the NEON kernel of yadist: 24 registers.
     #[target_feature(enable = "neon")]
     pub unsafe fn f32_neon(q: &Data, r: &Data, g: usize, t: usize) -> u32 {
         let d = r.d;
@@ -243,7 +243,7 @@ fn main() {
     let d: usize = args.get(1).map_or(128, |s| s.parse().unwrap());
     let threads: usize = args.get(2).map_or(1, |s| s.parse().unwrap());
     let seconds: f64 = args.get(3).map_or(2.0, |s| s.parse().unwrap());
-    // The sizes of exactdist for float32: a block of queries of 128 kB and a
+    // The sizes of yadist for float32: a block of queries of 128 kB and a
     // tile of reference points of 8 MB. The int8 data hold the same points.
     let groups = ((128 << 10) / (4 * d) / QG).max(4);
     let strips = ((8 << 20) / (4 * d) / RS).max(16);

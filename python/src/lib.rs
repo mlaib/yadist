@@ -1,10 +1,10 @@
-use exactdist::{AnyOrder, ColMajor, KnnOptions, Metric, Points, RowMajor, Scalar};
+use yadist::{AnyOrder, ColMajor, KnnOptions, Metric, Points, RowMajor, Scalar};
 use numpy::ndarray::ArrayView2;
 use numpy::{Element, IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray2};
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
-fn err(e: exactdist::Error) -> PyErr {
+fn err(e: yadist::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
 
@@ -13,7 +13,7 @@ fn buffer<T: Clone + Default>(a: usize, b: usize) -> PyResult<Vec<T>> {
     let n = a
         .checked_mul(b)
         .ok_or_else(|| PyMemoryError::new_err(format!("a result of {a} x {b} values is too large")))?;
-    exactdist::zeros(n).map_err(|e| PyMemoryError::new_err(e.to_string()))
+    yadist::zeros(n).map_err(|e| PyMemoryError::new_err(e.to_string()))
 }
 
 /// Borrows a contiguous array in its own storage order, without a copy.
@@ -61,10 +61,10 @@ macro_rules! functions {
             let mut idx = buffer::<u32>(nq, k)?;
             let mut dist = buffer::<f64>(nq, k)?;
             let (idx, dist) = py
-                .allow_threads(|| -> exactdist::Result<_> {
+                .allow_threads(|| -> yadist::Result<_> {
                     let opt = KnnOptions { k, metric, memory };
-                    exactdist::with_threads(threads, || {
-                        exactdist::knn(&qp, &r, exclude_self, &opt, &mut |first, i, dv| {
+                    yadist::with_threads(threads, || {
+                        yadist::knn(&qp, &r, exclude_self, &opt, &mut |first, i, dv| {
                             idx[first * k..first * k + i.len()].copy_from_slice(i);
                             dist[first * k..first * k + dv.len()].copy_from_slice(dv);
                             Ok(())
@@ -89,11 +89,11 @@ macro_rules! functions {
             let metric = Metric::parse(metric).map_err(err)?;
             let xv = x.as_array();
             let p = points(&xv)?;
-            let mut out = buffer::<f64>(exactdist::condensed_len(p.n()), 1)?;
+            let mut out = buffer::<f64>(yadist::condensed_len(p.n()), 1)?;
             let out = py
-                .allow_threads(|| -> exactdist::Result<_> {
-                    exactdist::with_threads(threads, || {
-                        exactdist::pdist_rows(&p, metric, 0, p.n(), &mut out)
+                .allow_threads(|| -> yadist::Result<_> {
+                    yadist::with_threads(threads, || {
+                        yadist::pdist_rows(&p, metric, 0, p.n(), &mut out)
                     })??;
                     Ok(out)
                 })
@@ -115,9 +115,9 @@ macro_rules! functions {
             let (na, nb) = (pa.n(), pb.n());
             let mut out = buffer::<f64>(na, nb)?;
             let out = py
-                .allow_threads(|| -> exactdist::Result<_> {
-                    exactdist::with_threads(threads, || {
-                        exactdist::cdist_rows(&pa, &pb, metric, 0, &mut out)
+                .allow_threads(|| -> yadist::Result<_> {
+                    yadist::with_threads(threads, || {
+                        yadist::cdist_rows(&pa, &pb, metric, 0, &mut out)
                     })??;
                     Ok(out)
                 })
@@ -133,7 +133,7 @@ functions!(f64, knn_f64, pdist_f64, cdist_f64);
 /// Name of the SIMD path in use.
 #[pyfunction]
 fn simd_path() -> &'static str {
-    exactdist::simd_path()
+    yadist::simd_path()
 }
 
 #[pymodule]

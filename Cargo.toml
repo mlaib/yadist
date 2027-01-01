@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/exactdist", "crates/exactdist-cli"]
+members = ["crates/yadist", "crates/yadist-cli"]
 exclude = ["python", "r"]
 
 [workspace.package]

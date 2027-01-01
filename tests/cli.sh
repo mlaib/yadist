@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end checks of the command line tool against NumPy and SciPy.
 set -euo pipefail
-BIN=${EXACTDIST:-target/release/exactdist}
+BIN=${YADIST:-target/release/yadist}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 

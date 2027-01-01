@@ -1,4 +1,4 @@
-"""Benchmark of exactdist against common libraries.
+"""Benchmark of yadist against common libraries.
 
 Usage: python bench/run.py <label>
 
@@ -20,15 +20,15 @@ K = 10
 
 # name, n, d, dtype, offset, methods
 KNN_CASES = [
-    ("20k x 32", 20_000, 32, np.float32, 0.0, ["exactdist-knn", "faiss-flat", "sklearn-brute"]),
-    ("100k x 8", 100_000, 8, np.float32, 0.0, ["exactdist-knn", "faiss-flat", "sklearn-brute", "sklearn-kdtree"]),
-    ("100k x 128", 100_000, 128, np.float32, 0.0, ["exactdist-knn", "faiss-flat", "sklearn-brute"]),
+    ("20k x 32", 20_000, 32, np.float32, 0.0, ["yadist-knn", "faiss-flat", "sklearn-brute"]),
+    ("100k x 8", 100_000, 8, np.float32, 0.0, ["yadist-knn", "faiss-flat", "sklearn-brute", "sklearn-kdtree"]),
+    ("100k x 128", 100_000, 128, np.float32, 0.0, ["yadist-knn", "faiss-flat", "sklearn-brute"]),
     # The points are far from the origin: the norms are large, the distances small.
-    ("20k x 32, offset 1000", 20_000, 32, np.float32, 1000.0, ["exactdist-knn", "faiss-flat", "sklearn-brute"]),
+    ("20k x 32, offset 1000", 20_000, 32, np.float32, 1000.0, ["yadist-knn", "faiss-flat", "sklearn-brute"]),
 ]
 PDIST_CASES = [
-    ("8k x 64", 8_000, 64, np.float64, 0.0, ["exactdist-pdist", "scipy-pdist", "sklearn-pairwise"]),
-    ("8k x 64, offset 1000", 8_000, 64, np.float64, 1000.0, ["exactdist-pdist", "scipy-pdist", "sklearn-pairwise"]),
+    ("8k x 64", 8_000, 64, np.float64, 0.0, ["yadist-pdist", "scipy-pdist", "sklearn-pairwise"]),
+    ("8k x 64, offset 1000", 8_000, 64, np.float64, 1000.0, ["yadist-pdist", "scipy-pdist", "sklearn-pairwise"]),
 ]
 
 

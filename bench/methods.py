@@ -23,16 +23,16 @@ def done(seconds, rss_bytes=None, **extra):
                       "peak_rss_mb": round(rss_bytes / 2**20, 1), **extra}))
 
 
-if method == "exactdist-knn":
-    out = subprocess.run(["exactdist", "knn", path, "-k", str(k), "-o", prefix, "--json"],
+if method == "yadist-knn":
+    out = subprocess.run(["yadist", "knn", path, "-k", str(k), "-o", prefix, "--json"],
                          capture_output=True, text=True, check=True).stdout
     summary = json.loads(out)
     done(summary["seconds"], summary["peak_rss_bytes"])
-elif method == "exactdist-pdist":
-    import exactdist
+elif method == "yadist-pdist":
+    import yadist
     x = np.load(path)
     t = time.perf_counter()
-    d = exactdist.pdist(x)
+    d = yadist.pdist(x)
     s = time.perf_counter() - t
     np.save(prefix + ".pdist.npy", d)
     done(s)

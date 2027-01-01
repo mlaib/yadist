@@ -20,7 +20,7 @@ Python package, from PyPI:
 pip install yadist
 ```
 
-The package on PyPI is a source distribution: `pip` compiles it and needs the Rust compiler (1.89 or later).
+PyPI has wheels for Linux (x86-64, Arm), macOS (Arm, Intel) and Windows (x86-64), for Python 3.9 and later. On another system, `pip` compiles the source distribution and needs the Rust compiler (1.89 or later).
 
 Command line tool and R package, from this repository (both need Rust):
 

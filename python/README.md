@@ -24,6 +24,6 @@ Every distance is the result of a plain float64 loop in index order. The result 
 pip install yadist
 ```
 
-The package is a source distribution: `pip` compiles it and needs the Rust compiler (1.89 or later).
+PyPI has wheels for Linux (x86-64, Arm), macOS (Arm, Intel) and Windows (x86-64), for Python 3.9 and later. On another system, `pip` compiles the source distribution and needs the Rust compiler (1.89 or later).
 
 The method, the limits, the command line tool and the R package are in the repository: https://github.com/mlaib/yadist

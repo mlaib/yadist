@@ -112,6 +112,33 @@ k = 10, Euclidean distance, 10 threads. SIFT1M: 1,000,000 points, 128 dimensions
 
 The peak memory includes the memory-mapped input file (0.5 GB). The times depend on the CPU and on the data. The scripts are in `bench/`.
 
+## Comparison with FAISS
+
+FAISS `IndexFlatL2` is the reference for exact search with a matrix product. Same data, same machines, k = 10, 10 threads. Times in seconds and peak memory in GB, SIFT1M / GloVe-100.
+
+| Machine | Task | fastdist | FAISS flat | fastdist memory | FAISS memory |
+|---|---|---:|---:|---:|---:|
+| Apple M4 | 10,000 queries against all points | 1.6 / 1.8 | 2.8 / 3.0 | 0.5 / 0.5 | 1.0 / 1.0 |
+| Apple M4 | all points as queries | 117 / 149 | 358 / 458 | 1.1 / 1.1 | 1.3 / 1.2 |
+| Intel laptop | 10,000 queries against all points | 2.9 / 3.9 | 14.4 / 22.7 | 0.5 / 0.5 | 1.0 / 0.9 |
+| Intel laptop | first 200,000 points as queries | 19.0 / 11.2 | 89.9 / 80.1 | 0.2 / 0.2 | 0.3 / 0.2 |
+
+Conditions:
+
+- FAISS on the Apple M4: the wheel `faiss-cpu` 1.16 (Apple Accelerate). FAISS on the laptop: the conda-forge build with Intel MKL and a query block of 1,024, the fastest of the four configurations that were tried.
+- Each run is a new process. The runs of the two tools alternate. The values are medians of 2 to 5 runs, except "all points" on the Apple M4 (1 run). The FAISS time does not include the load of the file.
+- The laptop was in use for other work during its runs, so its times vary more than the times of the Apple M4.
+- FAISS returns float32 distances from the expanded formula. It gave the exact neighbors for all queries of SIFT1M and for 99.99 % of the queries of GloVe-100.
+
+Cases where fastdist is not faster:
+
+- On a CPU without AVX-VNNI or `SDOT`, the search uses the float32 screen. With this screen on the Apple M4, the 10,000 queries take 4.4 s and 4.2 s, more than FAISS.
+- For a few thousand points or fewer, the time of both tools is a few milliseconds.
+- In 3 dimensions or fewer, a kd-tree is as fast or faster.
+- FAISS also runs on GPUs and has approximate indexes, which are much faster when an approximate result is sufficient. fastdist has neither.
+
+The comparison covers two datasets and two machines. The scripts are in `bench/` (`real.py`, `faiss_worker.py`).
+
 ## Limits
 
 - The cost is quadratic in the number of points. One million points is practical; one hundred million is not.

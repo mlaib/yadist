@@ -9,7 +9,20 @@ description = "Exact pairwise distances and k-nearest neighbors with bounded mem
 authors = [{ name = "Mohamed Laib" }]
 requires-python = ">=3.9"
 license = { text = "MIT" }
+readme = "README.md"
+keywords = ["nearest neighbors", "knn", "pairwise distances", "pdist", "cdist"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+]
 dependencies = ["numpy>=1.22"]
+
+[project.urls]
+Repository = "https://github.com/mlaib/yadist"
 
 [tool.maturin]
 module-name = "yadist._core"

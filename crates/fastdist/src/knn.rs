@@ -77,7 +77,7 @@
 //! changes and scaled Hadamard transforms on the first and on the last `p`
 //! coordinates, with `p` the largest power of two that is not above `D`.
 //! Each factor is orthogonal in exact arithmetic. The computed image
-//! differs from the exact one by at most `6 (log2(p) + 2) 2^-53 |z_i|`;
+//! differs from the exact one by at most `6 (log2(p) + 3) 2^-53 |z_i|`;
 //! `eps_i` includes `2e-14 |z_i|` for it. The search uses the rotation only
 //! when it reduces the squared quantization error of the sample by more
 //! than 10 %.
@@ -113,8 +113,15 @@
 //!
 //! # Lower bound, cosine distance
 //!
-//! `z_i = fl32(x_i / |x_i|)`. The same analysis gives
-//! `cosine_ij >= 1 - g - kappa`, so `h_j = 0` and `r_i = tau - 1 + kappa`.
+//! `z_i = fl32(x_i / |x_i|)`, so `| |z_i| - 1 | <= 2 u`. There is no factor
+//! 2 here, and `gamma_D` is above `kappa` for large `D`. The bound of the
+//! dot product without the denominator is used (Jeannerod and Rump,
+//! Improved error bounds for inner products in floating-point arithmetic,
+//! SIAM J. Matrix Anal. Appl. 34, 2013), for any operation order and with
+//! fused multiply-add: `|g - z_i . z_j| <= D u |z_i| . |z_j| <= D u n_i n_j`.
+//! The rounding of `z_i`, of the test and of the exact loop adds less than
+//! `4 u`. So `cosine_ij >= 1 - g - kappa`, with `h_j = 0` and
+//! `r_i = tau - 1 + kappa`.
 
 use crate::exact;
 use crate::kernel::{Int8Kernels, Kernels, QG, REF_OFFSET, RS};
@@ -133,6 +140,8 @@ const RTILE_BYTES: usize = 8 << 20;
 /// Largest coordinate magnitude that the float32 screen accepts.
 const MAX_ABS: f64 = 1e15;
 const U32: f64 = 5.960_464_477_539_063e-8; // 2^-24
+/// Groups of queries between two reads of the thresholds of a strip.
+const REFRESH: usize = 4;
 /// Largest number of steps of 4 coordinates per call of the int8 kernel.
 const KC8: usize = 256;
 /// Largest dimension of the int8 screen: the sums stay inside 32 bits.
@@ -293,8 +302,8 @@ impl Screen {
                     s += c * c;
                     maxabs = maxabs.max(c.abs());
                 }
-                // `maxabs <= MAX_ABS` is false for a NaN.
-                (s, maxabs <= MAX_ABS)
+                // `s` is not finite when the mean is not finite.
+                (s, maxabs <= MAX_ABS && s.is_finite())
             }
         }
     }
@@ -459,7 +468,7 @@ unsafe impl Sync for Lists {}
 fn lock(l: &AtomicBool) {
     let mut spins = 0u32;
     while l.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-        spins += 1;
+        spins = spins.saturating_add(1);
         if spins < 64 {
             std::hint::spin_loop();
         } else {
@@ -723,7 +732,7 @@ fn heap_offer(hd: &mut [f64], hi: &mut [u32], len: &mut u32, d: f64, j: u32) -> 
 /// Finds the `k` nearest reference points of each query.
 ///
 /// `exclude_self` skips the pair `(i, i)`; set it when `queries` and `refs`
-/// are the same set. In this case each dot product serves both points of
+/// are the same set. The function compares the two sets itself. In this case each dot product serves both points of
 /// the pair (see "Symmetry" in the module documentation). Neighbors are ordered by distance, then by index. For
 /// the Euclidean metric the order is the order of the squared distances.
 ///
@@ -758,8 +767,11 @@ pub fn knn<Q: Points, R: Points>(
         )));
     }
     let metric = opt.metric;
+    crate::check_float_env()?;
     let mean = validate(refs, metric != Metric::Cosine, "reference points")?;
-    if !exclude_self {
+    // The queries are the reference points: one validation is sufficient.
+    let same = exclude_self && same_points(queries, refs);
+    if !same {
         validate(queries, false, "queries")?;
     }
     let kappa = (d as f64 + 16.0) * U32;
@@ -797,9 +809,7 @@ pub fn knn<Q: Points, R: Points>(
     let (mut used8, mut used32) = (false, false);
     let kern8 = kern8.unwrap_or_else(Int8Kernels::portable);
     let threads = rayon::current_num_threads();
-    let symmetric = exclude_self
-        && std::env::var_os("FASTDIST_NO_SYMMETRY").is_none()
-        && same_points(queries, refs);
+    let symmetric = same && std::env::var_os("FASTDIST_NO_SYMMETRY").is_none();
 
     // Tile sizes.
     let nk = d.div_ceil(KC);
@@ -1023,7 +1033,7 @@ pub fn knn<Q: Points, R: Points>(
                         };
                         // The copy is read again after this thread changed a
                         // threshold of the strip, and every 4 groups.
-                        let mut age = usize::MAX;
+                        let mut age = REFRESH;
                         // Points of the strip that the query `i` serves: the block
                         // (group of the point, strip of the query) is skipped.
                         let rev_bits = |i: usize| -> u32 {
@@ -1080,14 +1090,14 @@ pub fn knn<Q: Points, R: Points>(
                                 let mut c = [0.0f32; QG * RS];
                                 let qp = qpack_r[(g0 + g) * units * QG..].as_ptr();
                                 dot(qp, rp, units, c.as_mut_ptr());
-                                if in_pass != 0 && age >= 4 {
+                                if in_pass != 0 && age >= REFRESH {
                                     load(&mut rr);
                                     age = 0;
                                 }
-                                age += 1;
+                                age = (age + 1).min(REFRESH);
                                 for i in g * QG..((g + 1) * QG).min(mb) {
                                     if row(i, c[(i - g * QG) * RS..].as_ptr(), &rr, &mut hits) {
-                                        age = usize::MAX;
+                                        age = REFRESH;
                                     }
                                 }
                             }
@@ -1104,14 +1114,14 @@ pub fn knn<Q: Points, R: Points>(
                             }
                             for i in 0..(gend * QG).min(mb) {
                                 if in_pass != 0 && i % QG == 0 {
-                                    if age >= 4 {
+                                    if age >= REFRESH {
                                         load(&mut rr);
                                         age = 0;
                                     }
-                                    age += 1;
+                                    age = (age + 1).min(REFRESH);
                                 }
                                 if row(i, gs[i * RS..].as_ptr(), &rr, &mut hits) {
-                                    age = usize::MAX;
+                                    age = REFRESH;
                                 }
                             }
                         }

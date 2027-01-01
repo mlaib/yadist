@@ -89,14 +89,18 @@ impl Dataset {
         fortran: bool,
     ) -> Result<Dataset> {
         let file = File::open(path)?;
-        let need = offset + n * d * dtype.size();
-        let len = file.metadata()?.len() as usize;
-        if len < need {
-            return Err(Error::Invalid(format!(
-                "{}: file has {len} bytes, the shape needs {need}",
-                path.display()
-            )));
-        }
+        let len = file.metadata()?.len();
+        let need = n
+            .checked_mul(d)
+            .and_then(|v| v.checked_mul(dtype.size()))
+            .and_then(|v| v.checked_add(offset))
+            .filter(|&v| v as u64 <= len && v <= isize::MAX as usize)
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "{}: file has {len} bytes, less than the shape ({n}, {d}) needs",
+                    path.display()
+                ))
+            })?;
         let (store, ptr) = if need == 0 {
             (Store::Owned(Vec::new()), std::ptr::NonNull::<f64>::dangling().as_ptr() as *const u8)
         } else {
@@ -118,7 +122,9 @@ impl Dataset {
             return Err(Error::Invalid("--dim must be at least 1".into()));
         }
         let len = std::fs::metadata(path)?.len() as usize;
-        let row = d * dtype.size();
+        let row = d
+            .checked_mul(dtype.size())
+            .ok_or_else(|| Error::Invalid(format!("--dim {d} is too large")))?;
         if len % row != 0 {
             return Err(Error::Invalid(format!(
                 "{}: size {len} is not a multiple of {row} bytes per point",
@@ -141,6 +147,9 @@ impl Dataset {
             v => return Err(Error::Invalid(format!("{}: .npy version {v}", path.display()))),
         };
         f.seek(SeekFrom::Start(start as u64))?;
+        if (start + hlen) as u64 > f.metadata()?.len() {
+            return Err(Error::Invalid(format!("{}: the .npy header is cut", path.display())));
+        }
         let mut hbytes = vec![0u8; hlen];
         f.read_exact(&mut hbytes)?;
         let header = String::from_utf8_lossy(&hbytes).to_string();
@@ -164,7 +173,7 @@ impl Dataset {
             .starts_with("True");
         let shape = field(&header, "shape").ok_or_else(|| bad("no shape"))?;
         let open = shape.find('(').ok_or_else(|| bad("bad shape"))?;
-        let close = shape.find(')').ok_or_else(|| bad("bad shape"))?;
+        let close = shape.find(')').filter(|&c| c > open).ok_or_else(|| bad("bad shape"))?;
         let dims: Vec<usize> = shape[open + 1..close]
             .split(',')
             .map(str::trim)
@@ -179,8 +188,7 @@ impl Dataset {
         Self::from_mmap(path, start + hlen, n, d, dtype, fortran && d > 1)
     }
 
-    /// Reads delimited text (comma, semicolon, tab or spaces) into memory.
-    /// A first line that is not numeric is a header and is skipped.
+    /// Reads delimited text into memory. See `for_each_text_row`.
     pub fn read_text(path: &Path) -> Result<Dataset> {
         let mut data = Vec::<f64>::new();
         let mut d = 0usize;
@@ -271,52 +279,78 @@ fn field<'a>(header: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// Calls `f` for each numeric row of a text file.
+///
+/// The first line with data selects the separator for the whole file: a
+/// semicolon, else a tab, else a comma, else spaces. With a semicolon, a
+/// tab or a comma, an empty field is an error. The decimal mark is the
+/// point. Empty lines and lines that start with `#` are skipped. The first
+/// line is a header when none of its fields is a number; a line with
+/// numbers and other text is an error.
 pub fn for_each_text_row(path: &Path, f: &mut dyn FnMut(&[f64]) -> Result<()>) -> Result<()> {
     let reader = BufReader::with_capacity(1 << 20, File::open(path)?);
     let mut row = Vec::<f64>::new();
     let mut d = 0usize;
+    let mut sep: Option<Option<char>> = None;
     let mut first = true;
+    let spaces = |c: char| c == ' ' || c == '\r' || c == '\n';
     for (ln, line) in reader.lines().enumerate() {
-        let line = line?;
-        let text = line.trim();
-        if text.is_empty() || text.starts_with('#') {
+        let line = line.map_err(|e| {
+            Error::Invalid(format!("{}: line {} cannot be read: {e}", path.display(), ln + 1))
+        })?;
+        let mut text = line.as_str();
+        if ln == 0 {
+            text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        }
+        if text.trim().is_empty() || text.trim_start().starts_with('#') {
             continue;
         }
+        let sep = *sep.get_or_insert_with(|| [';', '\t', ','].into_iter().find(|&c| text.contains(c)));
+        let text = match sep {
+            Some(_) => text.trim_matches(spaces),
+            None => text.trim(),
+        };
+        let fail = |what: String| {
+            Error::Invalid(format!("{}: line {}: {what}", path.display(), ln + 1))
+        };
         row.clear();
-        let mut ok = true;
-        for tok in text
-            .split(|c: char| c == ',' || c == ';' || c == '\t' || c == ' ')
-            .filter(|t| !t.is_empty())
-        {
-            match tok.trim_matches('"').parse::<f64>() {
+        let (mut fields, mut bad, mut words) = (0usize, None::<String>, false);
+        let mut token = |tok: &str| {
+            let tok = tok.trim_matches(spaces).trim_matches('"').trim_matches(spaces);
+            fields += 1;
+            match tok.parse::<f64>() {
                 Ok(v) => row.push(v),
                 Err(_) => {
-                    ok = false;
-                    break;
+                    words |= !tok.is_empty();
+                    bad.get_or_insert_with(|| tok.to_string());
                 }
             }
+        };
+        match sep {
+            Some(c) => text.split(c).for_each(&mut token),
+            None => text.split_whitespace().for_each(&mut token),
         }
-        if !ok {
-            if first {
+        if let Some(tok) = bad {
+            if first && row.is_empty() && words {
+                // No field is a number: the line is a header.
                 first = false;
                 continue;
             }
-            return Err(Error::Invalid(format!(
-                "{}: line {} is not numeric",
-                path.display(),
-                ln + 1
-            )));
+            let hint = if sep == Some(';') && tok.contains(',') {
+                " (the decimal mark must be a point)"
+            } else {
+                ""
+            };
+            return Err(fail(if tok.is_empty() {
+                format!("field {} of {fields} is empty", row.len() + 1)
+            } else {
+                format!("'{tok}' is not a number{hint}")
+            }));
         }
         if d == 0 {
             d = row.len();
         }
         if row.len() != d {
-            return Err(Error::Invalid(format!(
-                "{}: line {} has {} values, expected {d}",
-                path.display(),
-                ln + 1,
-                row.len()
-            )));
+            return Err(fail(format!("{} values, expected {d}", row.len())));
         }
         first = false;
         f(&row)?;

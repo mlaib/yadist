@@ -20,6 +20,10 @@ pip install ./python                        # Python package (needs Rust)
 R CMD INSTALL r/fastdist                    # R package (needs Rust)
 ```
 
+`r/build.sh` builds a source package of the R package that can be installed outside this repository.
+
+The library needs a 64-bit target.
+
 ## Use
 
 ### Command line
@@ -35,6 +39,10 @@ fastdist convert big.csv big.npy --dtype f32    # text to .npy, streaming
 ```
 
 Input: `.npy` (float32 or float64), text (`.csv`, `.tsv`, `.txt`) or raw binary (`--dtype f32 --dim 128`). Binary files are memory-mapped and can be larger than the RAM.
+
+Text input: the first line with data selects the separator for the file (semicolon, tab, comma or spaces). The decimal mark is the point. A first line without a number is a header. An empty field, or text in a line of numbers, is an error.
+
+Output: the tool writes to a temporary file and gives it the final name at the end. A command that fails does not change an existing file. An output file cannot be an input file.
 
 Options: `-m euclidean|sqeuclidean|cosine`, `-t <threads>`, `--memory 512M`, `--json`.
 
@@ -58,7 +66,7 @@ d <- pdist(x)                     # class "dist"
 m <- cdist(a, b)
 ```
 
-R matrices and NumPy arrays (C order or Fortran order) are read in place, without a copy.
+R matrices and NumPy arrays (C order or Fortran order) are read in place, without a copy. In Python, two arrays of different types are both read as float64.
 
 ## Definition of the result
 
@@ -69,9 +77,11 @@ acc = 0
 for k = 0 .. D-1:  acc = acc + (x[k] - y[k]) * (x[k] - y[k])
 ```
 
-The Euclidean distance is its square root. The cosine distance is `1 - dot / (sqrt(sx) * sqrt(sy))`, where `dot`, `sx` and `sy` are sums in index order; it is 1 if a point is zero. Float32 input is converted to float64 first.
+The Euclidean distance is its square root. The cosine distance is `1 - dot / (sqrt(sx) * sqrt(sy))`, where `dot`, `sx` and `sy` are sums in index order; it is 1 if a point is zero. Float32 input is converted to float64 first. A NaN coordinate gives a NaN distance in `pdist` and `cdist`, and is an error in `knn`.
 
-Neighbors are ordered by distance, then by index. For the Euclidean metric, the order is the order of the squared distances.
+Neighbors are ordered by distance, then by index. For the Euclidean metric, the order is the order of the squared distances: two neighbors with different squared distances can have the same Euclidean distance after the square root.
+
+The definition needs the default IEEE floating-point mode: rounding to nearest, with subnormal numbers. In another mode, such as flush-to-zero, the functions return an error.
 
 The tests compare every result with this loop, bit for bit, in Rust, in Python and in R. SciPy `pdist` returns the same bits for the Euclidean metric.
 
@@ -146,6 +156,8 @@ The comparison covers two datasets and two machines. The scripts are in `bench/`
 - The int8 screen needs AVX-VNNI or the Arm `SDOT` instruction, and at most 8,192 dimensions. Other cases use the float32 screen, which is slower.
 - There is no AVX-512 kernel, no SME kernel and no GPU support.
 - For the distance matrix, the exact float64 loop is the limit of the speed.
+- The memory budget is a target. Very large dimensions need buffers of a minimum size, which can exceed it.
+- A search cannot be interrupted from Python or R before it ends.
 - The benchmarks cover two machines and two public datasets.
 
 ## Related work
@@ -156,6 +168,7 @@ The search screens the pairs in low precision with a proven error bound and veri
 
 ```bash
 cargo test --release                        # exactness tests against the plain loop
+cargo test                                  # the same tests with overflow checks
 tests/cli.sh                                # command line against NumPy and SciPy
 python/.venv/bin/python -m pytest python/tests
 Rscript r/fastdist/tests/test-fastdist.R

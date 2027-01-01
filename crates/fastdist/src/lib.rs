@@ -4,6 +4,9 @@
 //! IEEE float64, in index order (see [`exact`]). The result does not depend
 //! on the CPU, on the number of threads or on the memory budget.
 
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("fastdist needs a 64-bit target: the sizes of its buffers are computed in 64 bits");
+
 pub mod exact;
 pub mod io;
 mod kernel;
@@ -82,6 +85,51 @@ pub fn with_threads<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> Re
         .build()
         .map_err(|e| Error::Invalid(format!("cannot start threads: {e}")))?;
     Ok(pool.install(f))
+}
+
+/// A vector of `n` zeros, or an error when the memory is not available.
+pub fn zeros<T: Clone + Default>(n: usize) -> Result<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(|_| {
+        Error::Invalid(format!(
+            "not enough memory for a result of {n} values ({} bytes)",
+            (n as u128) * std::mem::size_of::<T>() as u128
+        ))
+    })?;
+    v.resize(n, T::default());
+    Ok(v)
+}
+
+/// True when the floating-point mode of this thread is the IEEE default:
+/// round to nearest, with subnormal numbers.
+fn float_env_is_default() -> bool {
+    use std::hint::black_box;
+    let ulp = f64::EPSILON;
+    let one = black_box(1.0f64);
+    // Rounding to nearest: 1 + ulp/4 is 1, and 1 + 3 ulp/4 is 1 + ulp.
+    let nearest = one + black_box(0.25 * ulp) == 1.0 && one + black_box(0.75 * ulp) == 1.0 + ulp;
+    // Subnormal results and subnormal operands.
+    let tiny = black_box(f64::MIN_POSITIVE);
+    let results = tiny * black_box(0.5) > 0.0;
+    let operands = black_box(5e-324f64) * black_box(4.0) > 0.0;
+    nearest && results && operands
+}
+
+/// Checks the floating-point mode of the calling thread and of every
+/// thread of the current rayon pool. A mode such as flush-to-zero changes
+/// the value of the exact loop, so it is an error.
+pub(crate) fn check_float_env() -> Result<()> {
+    let ok = float_env_is_default() && rayon::broadcast(|_| float_env_is_default()).into_iter().all(|v| v);
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            "the floating-point mode of this process is not the IEEE default \
+             (flush-to-zero, denormals-are-zero or a rounding mode is set): \
+             the exact values are not defined in this mode"
+                .into(),
+        ))
+    }
 }
 
 /// Forces the portable kernels. The results do not change; only the speed.

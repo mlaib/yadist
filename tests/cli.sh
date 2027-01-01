@@ -17,6 +17,13 @@ np.save(f"{tmp}/xf.npy", np.asfortranarray(x))
 np.save(f"{tmp}/q.npy", q)
 x.astype(np.float32).tofile(f"{tmp}/x32.bin")
 np.savetxt(f"{tmp}/x.csv", x, delimiter=",", header="a,b,c,d,e", comments="", fmt="%.17g")
+np.save(f"{tmp}/q1.npy", q[:, :4])
+np.save(f"{tmp}/empty.npy", np.zeros((0, 5)))
+head = np.lib.format.header_data_from_array_1_0(np.zeros((1, 2)))
+head["shape"] = (1 << 60, 2)
+with open(f"{tmp}/huge.npy", "wb") as f:
+    np.lib.format.write_array_header_1_0(f, head)
+    f.write(bytes(64))
 PY
 
 $BIN info "$TMP/x.npy" | grep -q '"n": 300, "d": 5'
@@ -34,6 +41,48 @@ $BIN pdist "$TMP/x.npy" -o "$TMP/p32.npy" --out-dtype f32
 $BIN pdist "$TMP/x.npy" -o "$TMP/p.csv"
 $BIN cdist "$TMP/q.npy" "$TMP/x.npy" -m cosine -o "$TMP/cd.npy"
 if $BIN knn "$TMP/x.npy" -k 300 -o "$TMP/bad" 2>/dev/null; then echo "k too large must fail"; exit 1; fi
+
+
+# An output that is an input is refused, and the input does not change.
+sum_before=$(cksum < "$TMP/x.npy")
+fails() { if "$@" >/dev/null 2>&1; then echo "must fail: $*"; exit 1; fi; }
+fails $BIN pdist "$TMP/x.npy" -o "$TMP/x.npy"
+fails $BIN cdist "$TMP/q.npy" "$TMP/x.npy" -o "$TMP/x.npy"
+fails $BIN convert "$TMP/x.csv" "$TMP/x.csv"
+fails $BIN knn "$TMP/x.csv" -k 2 -o "$TMP/x.csv"
+(cd "$TMP" && fails "$OLDPWD/$BIN" pdist x.npy -o ./x.npy)
+[ "$sum_before" = "$(cksum < "$TMP/x.npy")" ]
+[ -s "$TMP/x.csv" ]
+
+# A command that fails leaves no output file and does not change a file.
+cp "$TMP/p.npy" "$TMP/keep.npy"
+fails $BIN pdist "$TMP/x.npy" -m manhattan -o "$TMP/keep.npy"
+fails $BIN pdist "$TMP/x.npy" --out-dtype f16 -o "$TMP/keep.npy"
+fails $BIN pdist "$TMP/x.npy" --memory 0.5 -o "$TMP/keep.npy"
+fails $BIN pdist "$TMP/x.npy" --memory 0 -o "$TMP/keep.npy"
+cmp -s "$TMP/p.npy" "$TMP/keep.npy"
+fails $BIN knn "$TMP/x.npy" -k 0 -o "$TMP/none"
+fails $BIN knn "$TMP/x.npy" -k 300 -o "$TMP/none"
+fails $BIN knn "$TMP/x.npy" -q "$TMP/q1.npy" -k 2 -o "$TMP/none"
+printf '1,2\n3,x\n' > "$TMP/bad.csv"
+fails $BIN convert "$TMP/bad.csv" "$TMP/none.npy"
+fails $BIN knn "$TMP/bad.csv" -k 1 -o "$TMP/none"
+[ -z "$(ls "$TMP" | grep -E '^none|tmp[0-9]+$' || true)" ]
+
+# A header that does not match the size of the file.
+fails $BIN info "$TMP/huge.npy"
+fails $BIN knn "$TMP/huge.npy" -k 1 -o "$TMP/none"
+fails $BIN info "$TMP/x32.bin" --dtype f64 --dim 4611686018427387904
+
+# An empty set.
+$BIN cdist "$TMP/x.npy" "$TMP/empty.npy" -o "$TMP/e.csv"
+$BIN cdist "$TMP/empty.npy" "$TMP/x.npy" -o "$TMP/e.npy"
+$BIN cdist "$TMP/x.npy" "$TMP/empty.npy" -o "$TMP/e2.npy"
+
+# Tabs in a .tsv output; a name with special characters in the summary.
+$BIN pdist "$TMP/x.npy" -o "$TMP/p.tsv"
+cp "$TMP/x.npy" "$TMP/a\"b.npy"
+$BIN info "$TMP/a\"b.npy" > "$TMP/info.json"
 
 python3 - "$TMP" <<'PY'
 import sys, json, numpy as np
@@ -66,5 +115,9 @@ assert (t[:, 2] == p).all() and t[-1, 0] == 298 and t[-1, 1] == 299
 assert np.allclose(np.load(f"{tmp}/cd.npy"), cq, rtol=1e-12, atol=1e-15)
 s = json.load(open(f"{tmp}/a.json"))
 assert s["queries"] == 300 and s["k"] == 4
+t = np.loadtxt(f"{tmp}/p.tsv", delimiter="\t", skiprows=1)
+assert (t[:, 2] == p).all()
+assert np.load(f"{tmp}/e.npy").shape == (0, 300) and np.load(f"{tmp}/e2.npy").shape == (300, 0)
+assert json.load(open(f"{tmp}/info.json"))["file"].endswith('a"b.npy')
 print("command line checks passed")
 PY

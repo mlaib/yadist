@@ -1,11 +1,19 @@
 use fastdist::{AnyOrder, ColMajor, KnnOptions, Metric, Points, RowMajor, Scalar};
 use numpy::ndarray::ArrayView2;
 use numpy::{Element, IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray2};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
 fn err(e: fastdist::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
+}
+
+/// A result buffer of `a * b` values, or `MemoryError`.
+fn buffer<T: Clone + Default>(a: usize, b: usize) -> PyResult<Vec<T>> {
+    let n = a
+        .checked_mul(b)
+        .ok_or_else(|| PyMemoryError::new_err(format!("a result of {a} x {b} values is too large")))?;
+    fastdist::zeros(n).map_err(|e| PyMemoryError::new_err(e.to_string()))
 }
 
 /// Borrows a contiguous array in its own storage order, without a copy.
@@ -50,10 +58,10 @@ macro_rules! functions {
             if k == 0 || k > r.n() {
                 return Err(PyValueError::new_err("k is not between 1 and the number of points"));
             }
+            let mut idx = buffer::<u32>(nq, k)?;
+            let mut dist = buffer::<f64>(nq, k)?;
             let (idx, dist) = py
                 .allow_threads(|| -> fastdist::Result<_> {
-                    let mut idx = vec![0u32; nq * k];
-                    let mut dist = vec![0.0f64; nq * k];
                     let opt = KnnOptions { k, metric, memory };
                     fastdist::with_threads(threads, || {
                         fastdist::knn(&qp, &r, exclude_self, &opt, &mut |first, i, dv| {
@@ -81,9 +89,9 @@ macro_rules! functions {
             let metric = Metric::parse(metric).map_err(err)?;
             let xv = x.as_array();
             let p = points(&xv)?;
+            let mut out = buffer::<f64>(fastdist::condensed_len(p.n()), 1)?;
             let out = py
                 .allow_threads(|| -> fastdist::Result<_> {
-                    let mut out = vec![0.0f64; fastdist::condensed_len(p.n())];
                     fastdist::with_threads(threads, || {
                         fastdist::pdist_rows(&p, metric, 0, p.n(), &mut out)
                     })??;
@@ -105,9 +113,9 @@ macro_rules! functions {
             let (av, bv) = (a.as_array(), b.as_array());
             let (pa, pb) = (points(&av)?, points(&bv)?);
             let (na, nb) = (pa.n(), pb.n());
+            let mut out = buffer::<f64>(na, nb)?;
             let out = py
                 .allow_threads(|| -> fastdist::Result<_> {
-                    let mut out = vec![0.0f64; na * nb];
                     fastdist::with_threads(threads, || {
                         fastdist::cdist_rows(&pa, &pb, metric, 0, &mut out)
                     })??;

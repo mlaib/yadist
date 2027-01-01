@@ -5,6 +5,14 @@ fn fail(e: fastdist::Error) -> Error {
     Error::Other(e.to_string())
 }
 
+/// A result buffer of `a * b` values, or an R error.
+fn buffer<T: Clone + Default>(a: usize, b: usize) -> Result<Vec<T>> {
+    let n = a
+        .checked_mul(b)
+        .ok_or_else(|| Error::Other(format!("a result of {a} x {b} values is too large")))?;
+    fastdist::zeros(n).map_err(fail)
+}
+
 /// R matrices are column-major float64: they are read in place.
 fn points(m: &RMatrix<f64>) -> ColMajor<'_, f64> {
     ColMajor::new(m.data(), m.nrows(), m.ncols())
@@ -27,8 +35,8 @@ fn knn_impl(
         return Err(Error::Other("k is not between 1 and the number of points".into()));
     }
     let k = k as usize;
-    let mut idx = vec![0u32; nq * k];
-    let mut dist = vec![0.0f64; nq * k];
+    let mut idx = buffer::<u32>(nq, k)?;
+    let mut dist = buffer::<f64>(nq, k)?;
     let opt = KnnOptions { k, metric, memory: memory.max(0.0) as usize };
     fastdist::with_threads(threads.max(0) as usize, || {
         fastdist::knn(&q, &r, exclude_self, &opt, &mut |first, i, dv| {
@@ -48,7 +56,7 @@ fn knn_impl(
 fn pdist_impl(x: RMatrix<f64>, metric: &str, threads: i32) -> Result<Vec<f64>> {
     let metric = Metric::parse(metric).map_err(fail)?;
     let p = points(&x);
-    let mut out = vec![0.0f64; fastdist::condensed_len(p.n())];
+    let mut out = buffer::<f64>(fastdist::condensed_len(p.n()), 1)?;
     fastdist::with_threads(threads.max(0) as usize, || {
         fastdist::pdist_rows(&p, metric, 0, p.n(), &mut out)
     })
@@ -62,7 +70,7 @@ fn cdist_impl(a: RMatrix<f64>, b: RMatrix<f64>, metric: &str, threads: i32) -> R
     let metric = Metric::parse(metric).map_err(fail)?;
     let (pa, pb) = (points(&a), points(&b));
     let (na, nb) = (pa.n(), pb.n());
-    let mut out = vec![0.0f64; na * nb];
+    let mut out = buffer::<f64>(na, nb)?;
     fastdist::with_threads(threads.max(0) as usize, || {
         fastdist::cdist_rows(&pa, &pb, metric, 0, &mut out)
     })

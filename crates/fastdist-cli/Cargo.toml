@@ -3,6 +3,7 @@ name = "fastdist-cli"
 description = "Command line tool for exact pairwise distances and k-nearest neighbors"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 

@@ -40,7 +40,7 @@ fn check<A: Points, B: Points>(a: &A, b: &B) -> Result<()> {
     if b.d() == 0 {
         return Err(Error::Invalid("points have 0 dimensions".into()));
     }
-    Ok(())
+    crate::check_float_env()
 }
 
 /// Computes `nrows` rows from `row0`. With `upper`, a row holds only the
@@ -217,7 +217,7 @@ pub fn cdist_stream<A: Points, B: Points>(
     check(a, b)?;
     let (na, nb) = (a.n(), b.n());
     let per = (budget(memory) / nb.max(1)).clamp(1, na.max(1));
-    let mut buf = vec![0.0f64; per * nb];
+    let mut buf = crate::zeros::<f64>(per * nb)?;
     let mut i0 = 0;
     while i0 < na {
         let m = per.min(na - i0);
@@ -240,7 +240,7 @@ pub fn pdist_condensed<A: Points>(
     check(a, a)?;
     let n = a.n();
     let cap = budget(memory).max(n).min(condensed_len(n).max(1));
-    let mut buf = vec![0.0f64; cap];
+    let mut buf = crate::zeros::<f64>(cap)?;
     let mut i0 = 0;
     while i0 + 1 < n {
         let mut m = 0;

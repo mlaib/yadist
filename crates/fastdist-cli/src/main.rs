@@ -122,10 +122,14 @@ fn parse_memory(s: &str) -> Result<usize> {
         .trim()
         .parse()
         .map_err(|_| Error::Invalid(format!("cannot read memory size '{s}'")))?;
-    if !(v > 0.0) {
+    if v.is_nan() || v <= 0.0 {
         return Err(Error::Invalid(format!("memory size '{s}' is not positive")));
     }
-    Ok((v * mult as f64) as usize)
+    let bytes = v * mult as f64;
+    if !(1.0..1.8e19).contains(&bytes) {
+        return Err(Error::Invalid(format!("memory size '{s}' is not between 1 byte and the address space")));
+    }
+    Ok(bytes as usize)
 }
 
 fn raw_spec(dtype: &Option<String>, dim: Option<usize>) -> Result<Option<(Dtype, usize)>> {
@@ -170,17 +174,81 @@ fn rusage_peak_bytes() -> u64 {
     0
 }
 
+/// An output file. The data goes to a temporary file in the same folder.
+/// `commit` gives it the final name; without `commit` the temporary file
+/// is removed and a file that has the final name does not change.
+struct Pending {
+    tmp: PathBuf,
+    dst: PathBuf,
+    done: bool,
+}
+
+impl Pending {
+    /// Fails when `dst` is one of the input files.
+    fn new(dst: &Path, inputs: &[&Path]) -> Result<Pending> {
+        if let Ok(out) = std::fs::canonicalize(dst) {
+            for input in inputs {
+                if std::fs::canonicalize(input).map(|p| p == out).unwrap_or(false) {
+                    return Err(Error::Invalid(format!(
+                        "the output {} is also an input file",
+                        dst.display()
+                    )));
+                }
+            }
+        }
+        let mut name = dst.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".tmp{}", std::process::id()));
+        Ok(Pending { tmp: dst.with_file_name(name), dst: dst.to_path_buf(), done: false })
+    }
+    fn commit(mut self) -> Result<()> {
+        std::fs::rename(&self.tmp, &self.dst)?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.done {
+            std::fs::remove_file(&self.tmp).ok();
+        }
+    }
+}
+
+type TextOut = (Box<dyn Write + Send>, Option<Pending>);
+
 /// Where text output goes.
-fn text_writer(target: &str) -> Result<Box<dyn Write + Send>> {
+fn text_writer(target: &str, inputs: &[&Path]) -> Result<TextOut> {
     Ok(if target == "-" {
-        Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout()))
+        (Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), None)
     } else {
-        Box::new(BufWriter::with_capacity(1 << 20, std::fs::File::create(target)?))
+        let p = Pending::new(Path::new(target), inputs)?;
+        (Box::new(BufWriter::with_capacity(1 << 20, std::fs::File::create(&p.tmp)?)), Some(p))
     })
+}
+
+fn close_text(out: Option<TextOut>) -> Result<()> {
+    if let Some((mut w, pending)) = out {
+        w.flush()?;
+        drop(w);
+        if let Some(p) = pending {
+            p.commit()?;
+        }
+    }
+    Ok(())
 }
 
 fn is_text(target: &str) -> bool {
     target == "-" || target.ends_with(".csv") || target.ends_with(".tsv") || target.ends_with(".txt")
+}
+
+/// Field separator of a text output: a tab for `.tsv`, else a comma.
+fn separator(target: &str) -> &'static str {
+    if target.ends_with(".tsv") {
+        "\t"
+    } else {
+        ","
+    }
 }
 
 fn float_descr(s: &str) -> Result<&'static str> {
@@ -202,7 +270,15 @@ impl Summary {
         self.fields.push((k.into(), v.to_string()));
     }
     fn text(&mut self, k: &str, v: &str) {
-        let esc = v.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut esc = String::with_capacity(v.len());
+        for c in v.chars() {
+            match c {
+                '\\' => esc.push_str("\\\\"),
+                '"' => esc.push_str("\\\""),
+                c if (c as u32) < 0x20 => esc.push_str(&format!("\\u{:04x}", c as u32)),
+                c => esc.push(c),
+            }
+        }
         self.fields.push((k.into(), format!("\"{esc}\"")));
     }
     fn print(&self, json: bool) {
@@ -231,15 +307,14 @@ fn run() -> Result<()> {
     match cli.cmd {
         Cmd::Info { input, dtype, dim } => {
             let ds = Dataset::open(&input, raw_spec(&dtype, dim)?)?;
-            println!(
-                "{{\"file\": \"{}\", \"n\": {}, \"d\": {}, \"dtype\": \"{}\", \"memory_mapped\": {}, \"column_major\": {}}}",
-                input.display(),
-                ds.n(),
-                ds.d(),
-                ds.dtype().name(),
-                ds.is_mapped(),
-                ds.is_fortran()
-            );
+            let mut s = Summary { fields: Vec::new() };
+            s.text("file", &input.to_string_lossy());
+            s.num("n", ds.n());
+            s.num("d", ds.d());
+            s.text("dtype", ds.dtype().name());
+            s.num("memory_mapped", ds.is_mapped());
+            s.num("column_major", ds.is_fortran());
+            s.print(true);
             Ok(())
         }
         Cmd::Convert { input, output, dtype } => convert(&input, &output, &dtype),
@@ -255,7 +330,8 @@ fn run() -> Result<()> {
 
 fn convert(input: &Path, output: &Path, dtype: &str) -> Result<()> {
     let descr = float_descr(dtype)?;
-    let mut w = NpyWriter::create(output, descr, &[0, 0])?;
+    let pending = Pending::new(output, &[input])?;
+    let mut w = NpyWriter::create(&pending.tmp, descr, &[0, 0])?;
     let (mut n, mut d) = (0usize, 0usize);
     for_each_text_row(input, &mut |row| {
         d = row.len();
@@ -263,6 +339,7 @@ fn convert(input: &Path, output: &Path, dtype: &str) -> Result<()> {
         w.write_f64(row)
     })?;
     w.finish(&[n, d])?;
+    pending.commit()?;
     eprintln!("{}: {n} points, {d} dimensions, {dtype}", output.display());
     Ok(())
 }
@@ -279,39 +356,56 @@ fn knn_cmd(input: &Path, k: usize, queries: Option<&Path>, output: Option<String
     let q: &Dataset = qset.as_ref().unwrap_or(&refs);
     let exclude_self = qset.is_none();
     let nq = q.n();
+    if q.d() != refs.d() {
+        return Err(Error::Invalid(format!(
+            "the queries have {} dimensions, the reference points have {}",
+            q.d(),
+            refs.d()
+        )));
+    }
+    let most = refs.n().saturating_sub(exclude_self as usize);
+    if k == 0 || k > most {
+        return Err(Error::Invalid(format!("k = {k} is not between 1 and {most}")));
+    }
+    let mut inputs = vec![input];
+    inputs.extend(queries);
 
     let target = output.unwrap_or_else(|| {
         let src = queries.unwrap_or(input);
         src.with_extension("").to_string_lossy().to_string()
     });
     let text = is_text(&target);
-    let mut text_out = if text { Some(text_writer(&target)?) } else { None };
+    let sep = separator(&target);
+    let mut text_out = if text { Some(text_writer(&target, &inputs)?) } else { None };
     let idx_path = PathBuf::from(format!("{target}.indices.npy"));
     let dist_path = PathBuf::from(format!("{target}.distances.npy"));
     let mut npy_out = if text {
         None
     } else {
+        let (pi, pd) = (Pending::new(&idx_path, &inputs)?, Pending::new(&dist_path, &inputs)?);
         Some((
-            NpyWriter::create(&idx_path, "<u4", &[nq, k])?,
-            NpyWriter::create(&dist_path, "<f8", &[nq, k])?,
+            NpyWriter::create(&pi.tmp, "<u4", &[nq, k])?,
+            NpyWriter::create(&pd.tmp, "<f8", &[nq, k])?,
+            pi,
+            pd,
         ))
     };
-    if let Some(w) = text_out.as_mut() {
-        writeln!(w, "query,rank,neighbor,distance")?;
+    if let Some((w, _)) = text_out.as_mut() {
+        writeln!(w, "query{sep}rank{sep}neighbor{sep}distance")?;
     }
 
     let start = Instant::now();
     let opt = KnnOptions { k, metric, memory };
     let stats = fastdist::with_threads(c.threads, || {
         fastdist::knn(q, &refs, exclude_self, &opt, &mut |first, idx, dist| {
-            if let Some((wi, wd)) = npy_out.as_mut() {
+            if let Some((wi, wd, _, _)) = npy_out.as_mut() {
                 wi.write_u32(idx)?;
                 wd.write_f64(dist)?;
             }
-            if let Some(w) = text_out.as_mut() {
+            if let Some((w, _)) = text_out.as_mut() {
                 for (r, (i, dv)) in idx.chunks(k).zip(dist.chunks(k)).enumerate() {
                     for x in 0..k {
-                        writeln!(w, "{},{},{},{}", first + r, x + 1, i[x], dv[x])?;
+                        writeln!(w, "{}{sep}{}{sep}{}{sep}{}", first + r, x + 1, i[x], dv[x])?;
                     }
                 }
             }
@@ -319,13 +413,13 @@ fn knn_cmd(input: &Path, k: usize, queries: Option<&Path>, output: Option<String
         })
     })??;
     let seconds = start.elapsed().as_secs_f64();
-    if let Some((wi, wd)) = npy_out {
+    if let Some((wi, wd, pi, pd)) = npy_out {
         wi.finish(&[nq, k])?;
         wd.finish(&[nq, k])?;
+        pi.commit()?;
+        pd.commit()?;
     }
-    if let Some(mut w) = text_out {
-        w.flush()?;
-    }
+    close_text(text_out)?;
 
     let mut s = Summary::new("knn");
     s.num("queries", nq);
@@ -377,41 +471,55 @@ fn matrix_cmd(
     };
     let b: &Dataset = bset.as_ref().unwrap_or(&a);
     let (na, nb) = (a.n(), b.n());
+    if a.d() != b.d() {
+        return Err(Error::Invalid(format!("the two sets have {} and {} dimensions", a.d(), b.d())));
+    }
     let text = is_text(target);
+    let sep = separator(target);
     let descr = float_descr(out_dtype)?;
     let shape: Vec<usize> = if square { vec![na, nb] } else { vec![fastdist::condensed_len(na)] };
-    let values: usize = shape.iter().product();
+    let values = shape
+        .iter()
+        .try_fold(1usize, |p, &v| p.checked_mul(v))
+        .ok_or_else(|| Error::Invalid(format!("a matrix of {na} x {nb} values is too large")))?;
+    let mut inputs = vec![a_path];
+    inputs.extend(b_path);
 
-    let mut text_out = if text { Some(text_writer(target)?) } else { None };
-    let mut npy_out = if text { None } else { Some(NpyWriter::create(Path::new(target), descr, &shape)?) };
+    let mut text_out = if text { Some(text_writer(target, &inputs)?) } else { None };
+    let mut npy_out = if text {
+        None
+    } else {
+        let p = Pending::new(Path::new(target), &inputs)?;
+        Some((NpyWriter::create(&p.tmp, descr, &shape)?, p))
+    };
 
     let start = Instant::now();
     fastdist::with_threads(c.threads, || -> Result<()> {
         if square {
             fastdist::cdist_stream(&a, b, metric, memory, &mut |_, rows| {
-                if let Some(w) = npy_out.as_mut() {
+                if let Some((w, _)) = npy_out.as_mut() {
                     w.write_f64(rows)?;
                 }
-                if let Some(w) = text_out.as_mut() {
-                    for row in rows.chunks(nb) {
+                if let Some((w, _)) = text_out.as_mut() {
+                    for row in rows.chunks(nb.max(1)) {
                         let line: Vec<String> = row.iter().map(|v| v.to_string()).collect();
-                        writeln!(w, "{}", line.join(","))?;
+                        writeln!(w, "{}", line.join(sep))?;
                     }
                 }
                 Ok(())
             })
         } else {
-            if let Some(w) = text_out.as_mut() {
-                writeln!(w, "i,j,distance")?;
+            if let Some((w, _)) = text_out.as_mut() {
+                writeln!(w, "i{sep}j{sep}distance")?;
             }
             let (mut i, mut j) = (0usize, 1usize);
             fastdist::pdist_condensed(&a, metric, memory, &mut |piece| {
-                if let Some(w) = npy_out.as_mut() {
+                if let Some((w, _)) = npy_out.as_mut() {
                     w.write_f64(piece)?;
                 }
-                if let Some(w) = text_out.as_mut() {
+                if let Some((w, _)) = text_out.as_mut() {
                     for v in piece {
-                        writeln!(w, "{i},{j},{v}")?;
+                        writeln!(w, "{i}{sep}{j}{sep}{v}")?;
                         j += 1;
                         if j == na {
                             i += 1;
@@ -424,12 +532,11 @@ fn matrix_cmd(
         }
     })??;
     let seconds = start.elapsed().as_secs_f64();
-    if let Some(w) = npy_out {
+    if let Some((w, p)) = npy_out {
         w.finish(&shape)?;
+        p.commit()?;
     }
-    if let Some(mut w) = text_out {
-        w.flush()?;
-    }
+    close_text(text_out)?;
 
     let mut s = Summary::new(if b_path.is_some() { "cdist" } else { "pdist" });
     s.num("rows", na);

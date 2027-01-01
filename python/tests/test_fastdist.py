@@ -76,3 +76,50 @@ def test_errors():
         fastdist.knn(np.array([[np.nan, 1.0], [0.0, 1.0]]), 1)
     with pytest.raises(ValueError):
         fastdist.knn(np.zeros((3, 2)), 1, metric="manhattan")
+
+
+def test_arrays_of_two_types_are_read_as_float64():
+    rng = np.random.default_rng(3)
+    # Two reference points that are equal in float32 and not in float64.
+    x32 = rng.standard_normal((50, 4)).astype(np.float32)
+    q64 = x32[:10].astype(np.float64) + 1e-9 * rng.standard_normal((10, 4))
+    for x, q in [(x32, q64), (x32.astype(np.float64), q64.astype(np.float32))]:
+        idx, dist = fastdist.knn(x, 3, queries=q)
+        ref_i, ref_d = brute(x.astype(np.float64), q.astype(np.float64), 3, False)
+        assert (idx == ref_i).all() and (dist == np.sqrt(ref_d)).all()
+        c = fastdist.cdist(q, x, "sqeuclidean")
+        assert c[2, 5] == plain_sq(q[2], x[5])
+    # Both float32: no conversion is needed and the result is the same.
+    i32, d32 = fastdist.knn(x32, 3, queries=q64.astype(np.float32))
+    i64, d64 = fastdist.knn(x32.astype(np.float64), 3, queries=q64.astype(np.float32).astype(np.float64))
+    assert (i32 == i64).all() and (d32 == d64).all()
+
+
+def test_unaligned_and_foreign_arrays():
+    rng = np.random.default_rng(4)
+    x = rng.standard_normal((40, 3))
+    ref = fastdist.knn(x, 2)
+    raw = bytearray(1) + bytearray(x.tobytes())
+    shifted = np.frombuffer(raw, dtype=np.float64, offset=1).reshape(40, 3)
+    assert not shifted.flags.aligned
+    swapped = x.astype(">f8")
+    for other in [shifted, swapped, x[::1, ::1], x.tolist(), x.astype(np.float64)[:, ::-1][:, ::-1]]:
+        idx, dist = fastdist.knn(other, 2)
+        assert (idx == ref[0]).all() and (dist == ref[1]).all()
+
+
+def test_nan_in_a_distance_matrix():
+    a = np.array([[1.0, np.nan], [0.5, 0.25]])
+    for metric in ["euclidean", "sqeuclidean", "cosine"]:
+        c = fastdist.cdist(a, a, metric)
+        assert np.isnan(c[0]).all() and np.isnan(c[:, 0]).all() and not np.isnan(c[1, 1])
+        assert np.isnan(fastdist.pdist(a, metric)).all()
+
+
+def test_a_result_that_is_too_large_is_an_error():
+    # Pages of zeros that are never read: the array uses no physical memory.
+    x = np.zeros((1 << 30, 1), dtype=np.float32)
+    with pytest.raises(MemoryError):
+        fastdist.cdist(x, x)
+    with pytest.raises(MemoryError):
+        fastdist.pdist(x)

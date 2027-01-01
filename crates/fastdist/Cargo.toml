@@ -3,6 +3,7 @@ name = "fastdist"
 description = "Exact pairwise distances and k-nearest neighbors with bounded memory"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 

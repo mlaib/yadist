@@ -29,9 +29,14 @@ pub fn dot_and_norms(x: &[f64], y: &[f64]) -> (f64, f64, f64) {
     (dot, sx, sy)
 }
 
-/// Cosine distance from the three sums. The result is in `[0, 2]`.
+/// Cosine distance from the three sums. The result is in `[0, 2]`, or NaN
+/// when a point has a NaN coordinate.
 #[inline(always)]
 pub fn cosine_from_sums(dot: f64, sx: f64, sy: f64) -> f64 {
+    if sx.is_nan() || sy.is_nan() {
+        // A point has a NaN coordinate.
+        return f64::NAN;
+    }
     if sx == 0.0 || sy == 0.0 {
         return 1.0;
     }

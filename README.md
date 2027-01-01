@@ -2,7 +2,7 @@
 
 Exact pairwise distances and exact k-nearest neighbors, with bounded memory.
 
-Yes, yet another distance tool. There are many of them. This one returns the exact values.
+Yes, yet another distance tool. There are many of them.
 
 > **Note.** This work is not fully reviewed yet.
 

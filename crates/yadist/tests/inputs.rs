@@ -105,6 +105,35 @@ fn a_result_that_does_not_fit_in_memory_is_an_error() {
     assert!(yadist::zeros::<f64>(usize::MAX / 8).is_err());
     assert!(yadist::zeros::<f64>(1 << 58).is_err());
     assert_eq!(yadist::zeros::<u32>(5).unwrap(), vec![0u32; 5]);
+
+    assert_eq!(yadist::checked_condensed_len(0), Some(0));
+    assert_eq!(yadist::checked_condensed_len(1), Some(0));
+    assert_eq!(yadist::checked_condensed_len(10), Some(45));
+    assert_eq!(yadist::checked_condensed_len(1 << 32), Some((1usize << 63) - (1usize << 31)));
+    assert_eq!(yadist::checked_condensed_len(1 << 33), None);
+    assert_eq!(yadist::checked_condensed_len(usize::MAX), None);
+
+    let x = corpus("normal", 4, 2, 1);
+    let p = RowMajor::new(&x, 4, 2);
+    let mut out = [0.0f64; 0];
+    assert!(yadist::pdist_rows(&p, Metric::Euclidean, usize::MAX, 1, &mut out).is_err());
+}
+
+#[test]
+fn storage_identity_distinguishes_buffers_and_layouts() {
+    let a = [1.0f64, 2.0, 3.0, 4.0];
+    let b = a;
+    let a32 = [1.0f32, 2.0, 3.0, 4.0];
+    let r1 = RowMajor::new(&a, 2, 2);
+    let r2 = RowMajor::new(&a, 2, 2);
+    let r_copy = RowMajor::new(&b, 2, 2);
+    let c1 = yadist::ColMajor::new(&a, 2, 2);
+    let r32 = RowMajor::new(&a32, 2, 2);
+    assert!(r1.storage_id().is_some());
+    assert_eq!(r1.storage_id(), r2.storage_id());
+    assert_ne!(r1.storage_id(), r_copy.storage_id());
+    assert_ne!(r1.storage_id(), c1.storage_id());
+    assert_ne!(r1.storage_id(), r32.storage_id());
 }
 
 #[test]

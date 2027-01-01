@@ -123,3 +123,34 @@ def test_a_result_that_is_too_large_is_an_error():
         yadist.cdist(x, x)
     with pytest.raises(MemoryError):
         yadist.pdist(x)
+    # Invalid k fails before allocating the output buffer.
+    with pytest.raises(ValueError):
+        yadist.knn(x, 1 << 30)
+
+
+def test_mixed_memmap_is_read_without_a_copy(tmp_path):
+    rng = np.random.default_rng(5)
+    x32 = rng.standard_normal((80, 5)).astype(np.float32)
+    q64 = x32[:12].astype(np.float64) + 1e-9 * rng.standard_normal((12, 5))
+    path = tmp_path / "refs.bin"
+    x32.tofile(path)
+    mm = np.memmap(path, dtype=np.float32, mode="r", shape=x32.shape)
+    view = yadist._array(mm, "x")
+    assert view.dtype == np.float32
+    assert view.__array_interface__["data"][0] == mm.__array_interface__["data"][0]
+    idx, dist = yadist.knn(mm, 4, queries=q64)
+    ref_i, ref_d = brute(x32.astype(np.float64), q64, 4, False)
+    np.testing.assert_array_equal(idx, ref_i)
+    np.testing.assert_array_equal(dist, np.sqrt(ref_d))
+    c = yadist.cdist(q64, mm, "sqeuclidean")
+    assert c[3, 7] == plain_sq(q64[3], x32[7])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [0, -1, 0.5, "0", "0.5", "-4M", "abc", "", float("nan"), float("inf"), True, False],
+)
+def test_invalid_memory_is_an_error(bad):
+    x = np.zeros((4, 2))
+    with pytest.raises(ValueError):
+        yadist.knn(x, 1, memory=bad)

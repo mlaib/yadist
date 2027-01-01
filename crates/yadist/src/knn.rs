@@ -441,6 +441,11 @@ fn same_points<Q: Points, R: Points>(a: &Q, b: &R) -> bool {
     if a.n() != b.n() || a.d() != b.d() {
         return false;
     }
+    if let (Some(id_a), Some(id_b)) = (a.storage_id(), b.storage_id()) {
+        if id_a == id_b {
+            return true;
+        }
+    }
     let (n, d) = (a.n(), a.d());
     const STEP: usize = 2048;
     (0..n.div_ceil(STEP)).into_par_iter().all(|c| {

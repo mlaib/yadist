@@ -16,7 +16,9 @@ pub mod points;
 mod util;
 
 pub use knn::{knn, KnnOptions, KnnStats};
-pub use matrix::{cdist_rows, cdist_stream, condensed_len, pdist_condensed, pdist_rows};
+pub use matrix::{
+    cdist_rows, cdist_stream, checked_condensed_len, condensed_len, pdist_condensed, pdist_rows,
+};
 pub use points::{AnyOrder, ColMajor, Points, RowMajor, Scalar};
 
 use std::fmt;

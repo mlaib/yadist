@@ -263,6 +263,13 @@ impl Points for Dataset {
             }
         }
     }
+    fn storage_id(&self) -> Option<(usize, std::any::TypeId, bool)> {
+        let ty = match self.dtype {
+            Dtype::F32 => std::any::TypeId::of::<f32>(),
+            Dtype::F64 => std::any::TypeId::of::<f64>(),
+        };
+        Some((self.ptr as usize, ty, self.fortran))
+    }
 }
 
 /// Value of `'key': value` in a .npy header, up to the next key.

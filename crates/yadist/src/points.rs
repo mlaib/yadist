@@ -6,6 +6,13 @@ pub trait Points: Sync {
     fn d(&self) -> usize;
     /// Copies point `i` into `out` as float64. `out.len()` is `d`.
     fn row_f64(&self, i: usize, out: &mut [f64]);
+    /// Optional identity of the backing buffer: `(ptr, element_type, col_major)`.
+    /// Two sets with the same shape and the same `Some(...)` identity hold
+    /// the same values.
+    #[doc(hidden)]
+    fn storage_id(&self) -> Option<(usize, std::any::TypeId, bool)> {
+        None
+    }
 }
 
 /// Element types that the input can have.
@@ -56,6 +63,9 @@ impl<T: Scalar> Points for RowMajor<'_, T> {
             *o = v.to_f64();
         }
     }
+    fn storage_id(&self) -> Option<(usize, std::any::TypeId, bool)> {
+        Some((self.data.as_ptr() as usize, std::any::TypeId::of::<T>(), false))
+    }
 }
 
 /// Points stored one coordinate after the other (Fortran order, R matrices).
@@ -87,6 +97,9 @@ impl<T: Scalar> Points for ColMajor<'_, T> {
             *o = self.data[k * self.n + i].to_f64();
         }
     }
+    fn storage_id(&self) -> Option<(usize, std::any::TypeId, bool)> {
+        Some((self.data.as_ptr() as usize, std::any::TypeId::of::<T>(), true))
+    }
 }
 
 /// Points in either storage order.
@@ -114,6 +127,12 @@ impl<T: Scalar> Points for AnyOrder<'_, T> {
         match self {
             AnyOrder::Row(p) => p.row_f64(i, out),
             AnyOrder::Col(p) => p.row_f64(i, out),
+        }
+    }
+    fn storage_id(&self) -> Option<(usize, std::any::TypeId, bool)> {
+        match self {
+            AnyOrder::Row(p) => p.storage_id(),
+            AnyOrder::Col(p) => p.storage_id(),
         }
     }
 }

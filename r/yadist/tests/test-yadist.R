@@ -43,5 +43,17 @@ stopifnot(identical(cdist(x[1:7, ], x, metric = "sqeuclidean")[2, 5], plain_sq(x
 
 # Errors.
 stopifnot(inherits(try(knn(x, 1000), silent = TRUE), "try-error"))
+stopifnot(inherits(try(knn(x, nrow(x)), silent = TRUE), "try-error"))
 stopifnot(inherits(try(knn(x, 2, metric = "manhattan"), silent = TRUE), "try-error"))
+for (bad in c(NA_real_, NaN, Inf, -Inf)) {
+  xb <- x
+  xb[3, 2] <- bad
+  stopifnot(inherits(try(knn(xb, 2), silent = TRUE), "try-error"))
+  qb <- q
+  qb[2, 1] <- bad
+  stopifnot(inherits(try(knn(x, 2, queries = qb), silent = TRUE), "try-error"))
+}
+for (bad_mem in list(0, -1, 0.5, "0", "0.5", "-4M", "abc", "", NA, Inf, TRUE)) {
+  stopifnot(inherits(try(knn(x, 2, memory = bad_mem), silent = TRUE), "try-error"))
+}
 cat("yadist R tests passed, SIMD path:", simd_path(), "\n")

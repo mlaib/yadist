@@ -17,27 +17,41 @@ _UNITS = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
 
 
 def _memory(value):
-    """Bytes from an int or from text such as "512M" or "4G" (None = 1 GiB)."""
+    """Bytes from a number or from text such as "512M" or "4G" (None = 1 GiB)."""
     if value is None:
         return 0
+    if isinstance(value, bool):
+        raise ValueError(f"cannot read memory size {value!r}")
     if isinstance(value, str):
         text = value.strip().upper().rstrip("B").rstrip("I")
         if text and text[-1] in _UNITS:
-            return int(float(text[:-1]) * _UNITS[text[-1]])
-        return int(float(text))
-    return int(value)
+            num, mult = text[:-1].strip(), _UNITS[text[-1]]
+        else:
+            num, mult = text, 1
+        try:
+            v = float(num)
+        except ValueError as e:
+            raise ValueError(f"cannot read memory size {value!r}") from e
+        raw = v * mult
+    elif isinstance(value, (int, float, np.integer, np.floating)):
+        raw = float(value)
+    else:
+        raise ValueError(f"cannot read memory size {value!r}")
+    if not np.isfinite(raw) or raw <= 0.0:
+        raise ValueError(f"memory size {value!r} is not positive")
+    if not (1.0 <= raw < 1.8e19):
+        raise ValueError(f"memory size {value!r} is not between 1 byte and the address space")
+    return int(raw)
 
 
-def _array(x, name, dtype=None):
+def _array(x, name):
     """A contiguous, aligned 2-D float32 or float64 array, without a copy if possible."""
     a = np.asarray(x)
     if a.ndim == 1:
         a = a.reshape(-1, 1)
     if a.ndim != 2:
         raise ValueError(f"{name} must be a 2-D array (points in rows)")
-    if dtype is None:
-        dtype = np.float32 if a.dtype == np.float32 else np.float64
-    dtype = np.dtype(dtype)
+    dtype = np.dtype(np.float32 if a.dtype == np.float32 else np.float64)
     usable = (
         a.dtype == dtype
         and a.dtype.isnative
@@ -47,15 +61,6 @@ def _array(x, name, dtype=None):
     if not usable:
         a = np.ascontiguousarray(a, dtype=dtype)
     return a
-
-
-def _pair(a, b, name_a, name_b):
-    """Two arrays of one type: float32 only when both are float32, else float64."""
-    a = np.asarray(a)
-    b = np.asarray(b)
-    both32 = a.dtype == np.float32 and b.dtype == np.float32
-    dtype = np.float32 if both32 else np.float64
-    return _array(a, name_a, dtype), _array(b, name_b, dtype)
 
 
 def knn(x, k, *, queries=None, metric="euclidean", threads=0, memory=None):
@@ -70,8 +75,8 @@ def knn(x, k, *, queries=None, metric="euclidean", threads=0, memory=None):
         Number of neighbors.
     queries : array (m, d), optional
         Query points. Without it, the queries are the points of ``x`` and a
-        point is not its own neighbor. If ``x`` and ``queries`` do not have
-        the same type, both are read as float64.
+        point is not its own neighbor. Mixed float32 and float64 inputs are
+        read in place without a copy.
     metric : "euclidean", "sqeuclidean" or "cosine"
     threads : int
         Number of threads (0 = all available).
@@ -85,12 +90,20 @@ def knn(x, k, *, queries=None, metric="euclidean", threads=0, memory=None):
         Neighbors ordered by distance, then by index.
     distances : array (m, k), float64
     """
+    x = _array(x, "x")
+    mem = _memory(memory)
     if queries is None:
-        x = _array(x, "x")
-    else:
-        x, queries = _pair(x, queries, "x", "queries")
-    fn = _core.knn_f32 if x.dtype == np.float32 else _core.knn_f64
-    return fn(x, int(k), queries, metric, int(threads), _memory(memory))
+        fn = _core.knn_f32 if x.dtype == np.float32 else _core.knn_f64
+        return fn(x, int(k), None, metric, int(threads), mem)
+    queries = _array(queries, "queries")
+    key = (x.dtype == np.float32, queries.dtype == np.float32)
+    fn = {
+        (True, True): _core.knn_f32,
+        (False, False): _core.knn_f64,
+        (True, False): _core.knn_f32_f64,
+        (False, True): _core.knn_f64_f32,
+    }[key]
+    return fn(x, int(k), queries, metric, int(threads), mem)
 
 
 def pdist(x, metric="euclidean", *, threads=0):
@@ -102,8 +115,15 @@ def pdist(x, metric="euclidean", *, threads=0):
 
 def cdist(a, b, metric="euclidean", *, threads=0):
     """Exact distance matrix between the rows of ``a`` and the rows of ``b``."""
-    a, b = _pair(a, b, "a", "b")
-    fn = _core.cdist_f32 if a.dtype == np.float32 else _core.cdist_f64
+    a = _array(a, "a")
+    b = _array(b, "b")
+    key = (a.dtype == np.float32, b.dtype == np.float32)
+    fn = {
+        (True, True): _core.cdist_f32,
+        (False, False): _core.cdist_f64,
+        (True, False): _core.cdist_f32_f64,
+        (False, True): _core.cdist_f64_f32,
+    }[key]
     return fn(a, b, metric, int(threads))
 
 

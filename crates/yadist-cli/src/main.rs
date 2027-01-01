@@ -477,7 +477,13 @@ fn matrix_cmd(
     let text = is_text(target);
     let sep = separator(target);
     let descr = float_descr(out_dtype)?;
-    let shape: Vec<usize> = if square { vec![na, nb] } else { vec![yadist::condensed_len(na)] };
+    let shape: Vec<usize> = if square {
+        vec![na, nb]
+    } else {
+        let len = yadist::checked_condensed_len(na)
+            .ok_or_else(|| Error::Invalid(format!("a condensed matrix for {na} points is too large")))?;
+        vec![len]
+    };
     let values = shape
         .iter()
         .try_fold(1usize, |p, &v| p.checked_mul(v))

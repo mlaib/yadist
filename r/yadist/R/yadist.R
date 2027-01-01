@@ -1,15 +1,35 @@
 # Bytes from a number or from text such as "512M" or "4G" (NULL = 1 GiB).
 memory_bytes <- function(memory) {
   if (is.null(memory)) return(0)
-  if (is.numeric(memory)) return(as.numeric(memory))
-  text <- sub("I?B?$", "", toupper(trimws(memory)))
-  units <- c(K = 2^10, M = 2^20, G = 2^30, T = 2^40)
-  last <- substr(text, nchar(text), nchar(text))
-  if (last %in% names(units)) {
-    as.numeric(substr(text, 1, nchar(text) - 1)) * units[[last]]
-  } else {
-    as.numeric(text)
+  if (length(memory) != 1L || is.na(memory)) {
+    stop("cannot read memory size")
   }
+  if (is.numeric(memory)) {
+    bytes <- as.numeric(memory)
+  } else if (is.character(memory)) {
+    text <- sub("I?B?$", "", toupper(trimws(memory)))
+    units <- c(K = 2^10, M = 2^20, G = 2^30, T = 2^40)
+    last <- substr(text, nchar(text), nchar(text))
+    if (nzchar(text) && last %in% names(units)) {
+      num <- trimws(substr(text, 1L, nchar(text) - 1L))
+      mult <- units[[last]]
+    } else {
+      num <- text
+      mult <- 1
+    }
+    v <- suppressWarnings(as.numeric(num))
+    if (is.na(v)) stop("cannot read memory size '", memory, "'")
+    bytes <- v * mult
+  } else {
+    stop("cannot read memory size")
+  }
+  if (!is.finite(bytes) || bytes <= 0) {
+    stop("memory size is not positive")
+  }
+  if (bytes < 1 || bytes >= 1.8e19) {
+    stop("memory size is not between 1 byte and the address space")
+  }
+  bytes
 }
 
 METRICS <- c("euclidean", "sqeuclidean", "cosine")
@@ -45,9 +65,6 @@ knn <- function(x, k, queries = NULL, metric = "euclidean", threads = 0, memory 
   }
   q <- if (exclude_self) x else as_points(queries, "queries")
   if (ncol(q) != ncol(x)) stop("queries and x must have the same number of columns")
-  if (anyNA(x) || anyNA(q) || any(is.infinite(x)) || any(is.infinite(q))) {
-    stop("the points contain NA, NaN or infinite values")
-  }
   knn_impl(x, q, exclude_self, as.integer(k), metric, as.integer(threads), memory_bytes(memory))
 }
 

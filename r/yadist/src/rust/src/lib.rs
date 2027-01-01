@@ -30,10 +30,23 @@ fn knn_impl(
 ) -> Result<List> {
     let metric = Metric::parse(metric).map_err(fail)?;
     let (r, q) = (points(&x), points(&queries));
-    let nq = q.n();
-    if k < 1 || k as usize > r.n() {
-        return Err(Error::Other("k is not between 1 and the number of points".into()));
+    if q.d() != r.d() {
+        return Err(Error::Other(format!(
+            "queries have {} dimensions, reference points have {}",
+            q.d(),
+            r.d()
+        )));
     }
+    if r.d() == 0 {
+        return Err(Error::Other("points have 0 dimensions".into()));
+    }
+    let avail = r.n().saturating_sub(exclude_self as usize);
+    if k < 1 || k as usize > avail {
+        return Err(Error::Other(format!(
+            "k = {k} is not between 1 and the number of available neighbors ({avail})"
+        )));
+    }
+    let nq = q.n();
     let k = k as usize;
     let mut idx = buffer::<u32>(nq, k)?;
     let mut dist = buffer::<f64>(nq, k)?;
@@ -56,7 +69,12 @@ fn knn_impl(
 fn pdist_impl(x: RMatrix<f64>, metric: &str, threads: i32) -> Result<Vec<f64>> {
     let metric = Metric::parse(metric).map_err(fail)?;
     let p = points(&x);
-    let mut out = buffer::<f64>(yadist::condensed_len(p.n()), 1)?;
+    if p.d() == 0 {
+        return Err(Error::Other("points have 0 dimensions".into()));
+    }
+    let len = yadist::checked_condensed_len(p.n())
+        .ok_or_else(|| Error::Other(format!("a condensed matrix for {} points is too large", p.n())))?;
+    let mut out = buffer::<f64>(len, 1)?;
     yadist::with_threads(threads.max(0) as usize, || {
         yadist::pdist_rows(&p, metric, 0, p.n(), &mut out)
     })
@@ -69,6 +87,16 @@ fn pdist_impl(x: RMatrix<f64>, metric: &str, threads: i32) -> Result<Vec<f64>> {
 fn cdist_impl(a: RMatrix<f64>, b: RMatrix<f64>, metric: &str, threads: i32) -> Result<RMatrix<f64>> {
     let metric = Metric::parse(metric).map_err(fail)?;
     let (pa, pb) = (points(&a), points(&b));
+    if pa.d() != pb.d() {
+        return Err(Error::Other(format!(
+            "the two sets have {} and {} dimensions",
+            pa.d(),
+            pb.d()
+        )));
+    }
+    if pb.d() == 0 {
+        return Err(Error::Other("points have 0 dimensions".into()));
+    }
     let (na, nb) = (pa.n(), pb.n());
     let mut out = buffer::<f64>(na, nb)?;
     yadist::with_threads(threads.max(0) as usize, || {

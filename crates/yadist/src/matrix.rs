@@ -19,14 +19,22 @@ const QBLOCK_BYTES: usize = 128 << 10;
 /// Bytes of a packed tile of columns.
 const TILE_BYTES: usize = 256 << 10;
 
+/// Number of values of the condensed distance matrix of `n` points,
+/// or `None` when it overflows `usize`.
+pub fn checked_condensed_len(n: usize) -> Option<usize> {
+    let m = (n as u128) * (n.saturating_sub(1) as u128) / 2;
+    usize::try_from(m).ok()
+}
+
 /// Number of values of the condensed distance matrix of `n` points.
 pub fn condensed_len(n: usize) -> usize {
-    n * n.saturating_sub(1) / 2
+    checked_condensed_len(n).expect("condensed matrix length overflows usize")
 }
 
 /// Position of the first value of row `i` in the condensed matrix.
-fn condensed_start(n: usize, i: usize) -> usize {
-    i * n - i * (i + 1) / 2
+fn condensed_start(n: usize, i: usize) -> Option<usize> {
+    let (n, i) = (n as u128, i as u128);
+    usize::try_from(i * n - i * (i + 1) / 2).ok()
 }
 
 fn check<A: Points, B: Points>(a: &A, b: &B) -> Result<()> {
@@ -189,9 +197,11 @@ pub fn pdist_rows<A: Points>(
 ) -> Result<()> {
     check(a, a)?;
     let n = a.n();
-    if row0 + nrows > n
-        || out.len() != condensed_start(n, row0 + nrows) - condensed_start(n, row0)
-    {
+    let expected = row0
+        .checked_add(nrows)
+        .filter(|&end| end <= n)
+        .and_then(|end| Some(condensed_start(n, end)? - condensed_start(n, row0)?));
+    if expected != Some(out.len()) {
         return Err(Error::Invalid("output size does not match the rows".into()));
     }
     if !out.is_empty() {
@@ -239,7 +249,10 @@ pub fn pdist_condensed<A: Points>(
 ) -> Result<()> {
     check(a, a)?;
     let n = a.n();
-    let cap = budget(memory).max(n).min(condensed_len(n).max(1));
+    let cap = match checked_condensed_len(n) {
+        Some(total) => budget(memory).max(n).min(total.max(1)),
+        None => budget(memory).max(n),
+    };
     let mut buf = crate::zeros::<f64>(cap)?;
     let mut i0 = 0;
     while i0 + 1 < n {

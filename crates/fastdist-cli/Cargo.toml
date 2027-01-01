@@ -1,0 +1,18 @@
+[package]
+name = "fastdist-cli"
+description = "Command line tool for exact pairwise distances and k-nearest neighbors"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fastdist"
+path = "src/main.rs"
+
+[dependencies]
+fastdist = { path = "../fastdist" }
+clap = { version = "4", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

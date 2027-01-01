@@ -1,0 +1,17 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "fastdist"
+version = "0.1.0"
+description = "Exact pairwise distances and k-nearest neighbors with bounded memory"
+authors = [{ name = "Mohamed Laib" }]
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = ["numpy>=1.22"]
+
+[tool.maturin]
+module-name = "fastdist._core"
+python-source = "."
+features = ["pyo3/extension-module"]

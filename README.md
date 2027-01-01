@@ -1,0 +1,150 @@
+# fastdist
+
+Exact pairwise distances and exact k-nearest neighbors, with bounded memory.
+
+> **Note.** This work is not fully reviewed yet.
+
+- **Exact.** Every distance is the result of a plain float64 loop in index order. The result has the same bits on every CPU, for every number of threads and for every memory budget.
+- **Bounded memory.** The nearest-neighbor search does not build the N × N matrix. It reads a memory-mapped file and works in a fixed memory budget.
+- **Self-contained.** One static binary, with SIMD kernels and threads. No BLAS library. The Python and R packages use the same Rust core.
+
+Metrics: Euclidean, squared Euclidean, cosine.
+
+## Install
+
+```bash
+cargo build --release                       # command line tool: target/release/fastdist
+install -m 755 target/release/fastdist ~/.local/bin/
+
+pip install ./python                        # Python package (needs Rust)
+R CMD INSTALL r/fastdist                    # R package (needs Rust)
+```
+
+## Use
+
+### Command line
+
+```bash
+fastdist info points.npy
+fastdist knn points.npy -k 10 -o out --json     # out.indices.npy, out.distances.npy
+fastdist knn refs.npy -k 5 -q queries.npy -o out
+fastdist knn points.csv -k 3 -o -               # CSV on standard output
+fastdist pdist points.npy -o d.npy              # condensed matrix, SciPy pdist order
+fastdist cdist a.npy b.npy -o d.npy
+fastdist convert big.csv big.npy --dtype f32    # text to .npy, streaming
+```
+
+Input: `.npy` (float32 or float64), text (`.csv`, `.tsv`, `.txt`) or raw binary (`--dtype f32 --dim 128`). Binary files are memory-mapped and can be larger than the RAM.
+
+Options: `-m euclidean|sqeuclidean|cosine`, `-t <threads>`, `--memory 512M`, `--json`.
+
+### Python
+
+```python
+import fastdist
+idx, dist = fastdist.knn(x, 10)                    # x: (n, d), float32 or float64, or numpy.memmap
+idx, dist = fastdist.knn(x, 10, queries=q, metric="cosine", threads=4, memory="512M")
+d = fastdist.pdist(x)                              # condensed, float64
+m = fastdist.cdist(a, b, "sqeuclidean")
+```
+
+### R
+
+```r
+library(fastdist)
+res <- knn(x, 10)                 # list(indices, distances), indices from 1
+res <- knn(x, 10, queries = q, metric = "cosine", threads = 4, memory = "512M")
+d <- pdist(x)                     # class "dist"
+m <- cdist(a, b)
+```
+
+R matrices and NumPy arrays (C order or Fortran order) are read in place, without a copy.
+
+## Definition of the result
+
+The squared Euclidean distance between `x` and `y` is the value of this loop in IEEE float64:
+
+```
+acc = 0
+for k = 0 .. D-1:  acc = acc + (x[k] - y[k]) * (x[k] - y[k])
+```
+
+The Euclidean distance is its square root. The cosine distance is `1 - dot / (sqrt(sx) * sqrt(sy))`, where `dot`, `sx` and `sy` are sums in index order; it is 1 if a point is zero. Float32 input is converted to float64 first.
+
+Neighbors are ordered by distance, then by index. For the Euclidean metric, the order is the order of the squared distances.
+
+The tests compare every result with this loop, bit for bit, in Rust, in Python and in R. SciPy `pdist` returns the same bits for the Euclidean metric.
+
+## Method
+
+### k nearest neighbors
+
+The search screens the pairs in low precision and decides in float64.
+
+1. Each query keeps its `k` best exact distances. The largest one is the threshold.
+2. A matrix-product kernel computes the dot products for a tile of queries and reference points, in int8 or in float32.
+3. A proven bound gives a lower bound of each distance from the dot product.
+4. Only the pairs with a lower bound at or below the threshold get an exact float64 evaluation.
+
+The result is the same as an exact evaluation of every pair.
+
+- **Float32 screen.** The bound covers the rounding error of the float32 dot product of the centered points.
+- **Int8 screen.** Each centered point is a step times an int8 code, plus an error. The dot product of the codes is an exact integer, and the triangle inequality gives the bound. A rotation of the points is applied first when it reduces the error. The search uses this screen on CPUs with AVX-VNNI or Arm `SDOT`, and changes to the float32 screen when the bound is weak for the data.
+- **Symmetry.** When the queries are the reference points, one dot product serves both points of a pair.
+- **Memory.** `--memory` sets the number of queries per pass over the reference points. The result does not depend on it.
+
+The derivations of the bounds are in the documentation of `crates/fastdist/src/knn.rs`. The environment variables `FASTDIST_SCREEN=float32|int8`, `FASTDIST_NO_ROTATION=1`, `FASTDIST_NO_SYMMETRY=1`, `FASTDIST_NO_SCREEN=1` and `FASTDIST_NO_SIMD=1` select parts of the method, for tests.
+
+### Distance matrix
+
+For `pdist` and `cdist`, every pair needs the exact loop. The kernel computes 16 pairs at a time and keeps the index order for each pair. The command line tool streams the matrix to the file in blocks.
+
+## Indicative times
+
+k = 10, Euclidean distance, 10 threads. SIFT1M: 1,000,000 points, 128 dimensions. GloVe-100: 1,183,514 points, 100 dimensions.
+
+| Machine | Task | SIFT1M | GloVe-100 | Peak memory |
+|---|---|---:|---:|---:|
+| Apple M4 | 10,000 queries against all points | 1.6 s | 1.8 s | 0.5 GB |
+| Apple M4 | all points as queries | 117 s | 149 s | 1.1 GB |
+| Intel Core Ultra 7 165U (laptop) | 10,000 queries against all points | 2.9 s | 3.9 s | 0.5 GB |
+| Intel Core Ultra 7 165U (laptop) | all points as queries | 293 s | 318 s | 1.1 GB |
+
+The peak memory includes the memory-mapped input file (0.5 GB). The times depend on the CPU and on the data. The scripts are in `bench/`.
+
+## Limits
+
+- The cost is quadratic in the number of points. One million points is practical; one hundred million is not.
+- In 3 dimensions or fewer, a kd-tree is as fast or faster.
+- The int8 screen needs AVX-VNNI or the Arm `SDOT` instruction, and at most 8,192 dimensions. Other cases use the float32 screen, which is slower.
+- There is no AVX-512 kernel, no SME kernel and no GPU support.
+- For the distance matrix, the exact float64 loop is the limit of the speed.
+- The benchmarks cover two machines and two public datasets.
+
+## Related work
+
+The search screens the pairs in low precision with a proven error bound and verifies the candidates in high precision. This principle is the floating-point filter of computational geometry (Fortune and Van Wyk, 1993; Shewchuk, 1997). For nearest-neighbor search, see CertEx (arXiv:2610.21325), Zarc (arXiv:2611.29252), Kamome (arXiv:2612.43440), Panorama (arXiv:2510.00566), PDX (arXiv:2503.04422), and Carson, Chen and Liu (arXiv:2407.12208).
+
+## Tests
+
+```bash
+cargo test --release                        # exactness tests against the plain loop
+tests/cli.sh                                # command line against NumPy and SciPy
+python/.venv/bin/python -m pytest python/tests
+Rscript r/fastdist/tests/test-fastdist.R
+```
+
+## Layout
+
+```
+crates/fastdist       Rust core: exact loops, kernels, kNN search, distance matrix, file formats
+crates/fastdist-cli   command line tool
+python/               Python package (PyO3)
+r/fastdist/           R package (extendr)
+bench/                benchmark scripts
+tests/cli.sh          end-to-end checks of the command line tool
+```
+
+## Licence
+
+MIT. See `LICENSE`.

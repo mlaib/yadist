@@ -1,0 +1,22 @@
+[package]
+name = "fastdistr"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Mohamed Laib"]
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+name = "fastdistr"
+
+[dependencies]
+extendr-api = "0.8"
+fastdist = { path = "../../../../crates/fastdist" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[workspace]

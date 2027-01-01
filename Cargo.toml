@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/fastdist", "crates/fastdist-cli"]
+exclude = ["python", "r"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Mohamed Laib"]
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

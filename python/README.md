@@ -20,6 +20,10 @@ c = yadist.cdist(x[:100], x[:2000], "sqeuclidean")
 
 Every distance is the result of a plain float64 loop in index order. The result has the same bits on every CPU, for every number of threads and for every memory budget. Metrics: Euclidean, squared Euclidean, cosine.
 
-Installation from the source distribution needs the Rust compiler (1.89 or later).
+```bash
+pip install yadist
+```
+
+The package is a source distribution: `pip` compiles it and needs the Rust compiler (1.89 or later).
 
 The method, the limits, the command line tool and the R package are in the repository: https://github.com/mlaib/yadist

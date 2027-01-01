@@ -14,12 +14,22 @@ Metrics: Euclidean, squared Euclidean, cosine.
 
 ## Install
 
+Python package, from PyPI:
+
+```bash
+pip install yadist
+```
+
+The package on PyPI is a source distribution: `pip` compiles it and needs the Rust compiler (1.89 or later).
+
+Command line tool and R package, from this repository (both need Rust):
+
 ```bash
 cargo build --release                       # command line tool: target/release/yadist
 install -m 755 target/release/yadist ~/.local/bin/
 
-pip install ./python                        # Python package (needs Rust)
-R CMD INSTALL r/yadist                    # R package (needs Rust)
+R CMD INSTALL r/yadist                      # R package
+pip install ./python                        # Python package, from the source tree
 ```
 
 `r/build.sh` builds a source package of the R package that can be installed outside this repository.

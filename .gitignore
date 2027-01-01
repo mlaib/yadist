@@ -9,8 +9,8 @@ __pycache__/
 dist/
 bench/data/
 bench/results/*.log
-r/fastdist/src/rust/target/
-r/fastdist/src/rust/vendor/
+r/exactdist/src/rust/target/
+r/exactdist/src/rust/vendor/
 *.Rcheck/
 *.tar.gz
 bench/envs/

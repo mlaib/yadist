@@ -1,0 +1,5 @@
+useDynLib(exactdist, .registration = TRUE)
+export(knn)
+export(pdist)
+export(cdist)
+export(simd_path)

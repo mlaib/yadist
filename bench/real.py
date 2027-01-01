@@ -4,7 +4,7 @@ Usage:
     python bench/real.py sweep                     one run of each method on each CPU set (SIFT queries)
     python bench/real.py queries <reps> <m:cpus>.. 10,000 queries against the base points
     python bench/real.py selfjoin <reps> <m:cpus>. neighbors of every base point
-A method is given with its CPU set, for example fastdist:0-13 faiss-mkl:0,2,4-11.
+A method is given with its CPU set, for example exactdist:0-13 faiss-mkl:0,2,4-11.
 Options (environment): DATASETS=sift,glove  COOLDOWN=<seconds between runs>.
 
 Each run is a new process pinned to its CPU set. The repetitions are interleaved:
@@ -41,16 +41,16 @@ FAISS = {
     # same, queries in blocks of 1024 in place of 4096.
     "faiss-mkl-bs1024": (MKL, {"PYTHONNOUSERSITE": "1", "FAISS_QUERY_BS": "1024"}),
 }
-# fastdist builds: binary and environment variables.
-FASTDIST = {
+# exactdist builds: binary and environment variables.
+EXACTDIST = {
     # the installed build.
-    "fastdist": ("fastdist", {}),
+    "exactdist": ("exactdist", {}),
     # the build of the working tree.
-    "fastdist-new": (os.path.join(HERE, "..", "target", "release", "fastdist"), {}),
+    "exactdist-new": (os.path.join(HERE, "..", "target", "release", "exactdist"), {}),
     # same, each pair computed twice in the self-join.
-    "fastdist-new-nosym": (os.path.join(HERE, "..", "target", "release", "fastdist"), {"FASTDIST_NO_SYMMETRY": "1"}),
-    # same as "fastdist-new", with the float32 screen in place of the int8 screen.
-    "fastdist-new-float32": (os.path.join(HERE, "..", "target", "release", "fastdist"), {"FASTDIST_SCREEN": "float32"}),
+    "exactdist-new-nosym": (os.path.join(HERE, "..", "target", "release", "exactdist"), {"EXACTDIST_NO_SYMMETRY": "1"}),
+    # same as "exactdist-new", with the float32 screen in place of the int8 screen.
+    "exactdist-new-float32": (os.path.join(HERE, "..", "target", "release", "exactdist"), {"EXACTDIST_SCREEN": "float32"}),
 }
 CPU_SETS = {
     "2 P-cores": "0,2",
@@ -73,8 +73,8 @@ def run(method, cpus, base, queries, prefix):
     """One run in a new process. `queries` is a path or None for the self-join."""
     n = count(cpus)
     env = dict(os.environ, OMP_NUM_THREADS=str(n), MKL_NUM_THREADS=str(n), OPENBLAS_NUM_THREADS=str(n))
-    if method in FASTDIST:
-        binary, extra = FASTDIST[method]
+    if method in EXACTDIST:
+        binary, extra = EXACTDIST[method]
         env.update(extra)
         cmd = [binary, "knn", base, "-k", str(K), "-t", str(n), "-o", prefix, "--json"]
         if queries:
@@ -91,7 +91,7 @@ def run(method, cpus, base, queries, prefix):
         return {"method": method, "cpus": cpus, "error": (p.stderr.strip().splitlines() or ["failed"])[-1][:300]}
     out = json.loads(p.stdout.strip().splitlines()[-1])
     row = {"method": method, "cpus": cpus, "threads": n, "seconds": out["seconds"]}
-    if method in FASTDIST:
+    if method in EXACTDIST:
         row["peak_rss_mb"] = round(out["peak_rss_bytes"] / 2**20, 1)
         row["exact_evaluations_share"] = out["exact_evaluations"] / out["pairs"]
     else:
@@ -121,7 +121,7 @@ def accuracy(x, q, ref_idx, ref_dist, idx):
 
 
 def check_reference(x, q, ref_idx, ref_dist, self_join, samples=200):
-    """Compare the fastdist result with a float64 brute-force search on random queries."""
+    """Compare the exactdist result with a float64 brute-force search on random queries."""
     rng = np.random.default_rng(0)
     rows = rng.choice(len(q), size=samples, replace=False)
     x64 = x.astype(np.float64)
@@ -170,16 +170,16 @@ def stage(name, datasets, self_join, plan, reps, cooldown):
                 time.sleep(cooldown)
                 r = run(method, cpus, base, queries, prefix)
                 r["rep"] = rep
-                if "error" not in r and method not in FASTDIST and os.path.exists(prefix + ".indices.npy"):
+                if "error" not in r and method not in EXACTDIST and os.path.exists(prefix + ".indices.npy"):
                     ref_idx, ref_dist = np.load(prefix + ".indices.npy"), np.load(prefix + ".distances.npy")
                     r["exact_queries"], r["recall"] = accuracy(x, q, ref_idx, ref_dist, np.load(f"{prefix}.{method}.npy"))
                 rows.append(r)
                 print(ds, r, flush=True)
         case = {"dataset": ds, "points": int(x.shape[0]), "dimensions": int(x.shape[1]), "queries": int(len(q)),
                 "rows": summarise(rows)}
-        if any(m in FASTDIST for m, _ in plan):
+        if any(m in EXACTDIST for m, _ in plan):
             ref_idx, ref_dist = np.load(prefix + ".indices.npy"), np.load(prefix + ".distances.npy")
-            case["fastdist_equal_to_float64_brute_force"] = check_reference(x, q, ref_idx, ref_dist, self_join)
+            case["exactdist_equal_to_float64_brute_force"] = check_reference(x, q, ref_idx, ref_dist, self_join)
         report["cases"].append(case)
         with open(path, "w") as f:
             json.dump(report, f, indent=1)
@@ -192,7 +192,7 @@ def main():
     cooldown = float(os.environ.get("COOLDOWN", "20"))
     os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
     if name == "sweep":
-        plan = [(m, c) for c in CPU_SETS.values() for m in ["fastdist", "faiss-pip", "faiss-openblas-avx2", "faiss-mkl"]]
+        plan = [(m, c) for c in CPU_SETS.values() for m in ["exactdist", "faiss-pip", "faiss-openblas-avx2", "faiss-mkl"]]
         stage("sweep", datasets[:1], False, plan, 1, cooldown)
     else:
         reps = int(sys.argv[2])

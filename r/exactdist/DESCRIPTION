@@ -1,0 +1,13 @@
+Package: exactdist
+Title: Exact Pairwise Distances and k-Nearest Neighbors with Bounded Memory
+Version: 0.1.0
+Authors@R: person("Mohamed", "Laib", role = c("aut", "cre"), email = "laib.med@gmail.com")
+Description: Computes exact k-nearest neighbors and exact distance matrices.
+    Every distance is the result of a plain float64 loop in index order, so
+    the result does not depend on the CPU, the number of threads or the
+    memory budget. The k-nearest-neighbor search does not build the distance
+    matrix.
+License: MIT + file LICENSE
+Encoding: UTF-8
+SystemRequirements: Cargo (Rust's package manager), rustc
+NeedsCompilation: yes

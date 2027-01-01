@@ -1,6 +1,8 @@
-# fastdist
+# exactdist
 
 Exact pairwise distances and exact k-nearest neighbors, with bounded memory.
+
+Yes, yet another distance tool. There are many of them. This one returns the exact values.
 
 > **Note.** This work is not fully reviewed yet.
 
@@ -13,11 +15,11 @@ Metrics: Euclidean, squared Euclidean, cosine.
 ## Install
 
 ```bash
-cargo build --release                       # command line tool: target/release/fastdist
-install -m 755 target/release/fastdist ~/.local/bin/
+cargo build --release                       # command line tool: target/release/exactdist
+install -m 755 target/release/exactdist ~/.local/bin/
 
 pip install ./python                        # Python package (needs Rust)
-R CMD INSTALL r/fastdist                    # R package (needs Rust)
+R CMD INSTALL r/exactdist                    # R package (needs Rust)
 ```
 
 `r/build.sh` builds a source package of the R package that can be installed outside this repository.
@@ -29,13 +31,13 @@ The library needs a 64-bit target.
 ### Command line
 
 ```bash
-fastdist info points.npy
-fastdist knn points.npy -k 10 -o out --json     # out.indices.npy, out.distances.npy
-fastdist knn refs.npy -k 5 -q queries.npy -o out
-fastdist knn points.csv -k 3 -o -               # CSV on standard output
-fastdist pdist points.npy -o d.npy              # condensed matrix, SciPy pdist order
-fastdist cdist a.npy b.npy -o d.npy
-fastdist convert big.csv big.npy --dtype f32    # text to .npy, streaming
+exactdist info points.npy
+exactdist knn points.npy -k 10 -o out --json     # out.indices.npy, out.distances.npy
+exactdist knn refs.npy -k 5 -q queries.npy -o out
+exactdist knn points.csv -k 3 -o -               # CSV on standard output
+exactdist pdist points.npy -o d.npy              # condensed matrix, SciPy pdist order
+exactdist cdist a.npy b.npy -o d.npy
+exactdist convert big.csv big.npy --dtype f32    # text to .npy, streaming
 ```
 
 Input: `.npy` (float32 or float64), text (`.csv`, `.tsv`, `.txt`) or raw binary (`--dtype f32 --dim 128`). Binary files are memory-mapped and can be larger than the RAM.
@@ -49,17 +51,17 @@ Options: `-m euclidean|sqeuclidean|cosine`, `-t <threads>`, `--memory 512M`, `--
 ### Python
 
 ```python
-import fastdist
-idx, dist = fastdist.knn(x, 10)                    # x: (n, d), float32 or float64, or numpy.memmap
-idx, dist = fastdist.knn(x, 10, queries=q, metric="cosine", threads=4, memory="512M")
-d = fastdist.pdist(x)                              # condensed, float64
-m = fastdist.cdist(a, b, "sqeuclidean")
+import exactdist
+idx, dist = exactdist.knn(x, 10)                    # x: (n, d), float32 or float64, or numpy.memmap
+idx, dist = exactdist.knn(x, 10, queries=q, metric="cosine", threads=4, memory="512M")
+d = exactdist.pdist(x)                              # condensed, float64
+m = exactdist.cdist(a, b, "sqeuclidean")
 ```
 
 ### R
 
 ```r
-library(fastdist)
+library(exactdist)
 res <- knn(x, 10)                 # list(indices, distances), indices from 1
 res <- knn(x, 10, queries = q, metric = "cosine", threads = 4, memory = "512M")
 d <- pdist(x)                     # class "dist"
@@ -103,7 +105,7 @@ The result is the same as an exact evaluation of every pair.
 - **Symmetry.** When the queries are the reference points, one dot product serves both points of a pair.
 - **Memory.** `--memory` sets the number of queries per pass over the reference points. The result does not depend on it.
 
-The derivations of the bounds are in the documentation of `crates/fastdist/src/knn.rs`. The environment variables `FASTDIST_SCREEN=float32|int8`, `FASTDIST_NO_ROTATION=1`, `FASTDIST_NO_SYMMETRY=1`, `FASTDIST_NO_SCREEN=1` and `FASTDIST_NO_SIMD=1` select parts of the method, for tests.
+The derivations of the bounds are in the documentation of `crates/exactdist/src/knn.rs`. The environment variables `EXACTDIST_SCREEN=float32|int8`, `EXACTDIST_NO_ROTATION=1`, `EXACTDIST_NO_SYMMETRY=1`, `EXACTDIST_NO_SCREEN=1` and `EXACTDIST_NO_SIMD=1` select parts of the method, for tests.
 
 ### Distance matrix
 
@@ -126,7 +128,7 @@ The peak memory includes the memory-mapped input file (0.5 GB). The times depend
 
 FAISS `IndexFlatL2` is the reference for exact search with a matrix product. Same data, same machines, k = 10, 10 threads. Times in seconds and peak memory in GB, SIFT1M / GloVe-100.
 
-| Machine | Task | fastdist | FAISS flat | fastdist memory | FAISS memory |
+| Machine | Task | exactdist | FAISS flat | exactdist memory | FAISS memory |
 |---|---|---:|---:|---:|---:|
 | Apple M4 | 10,000 queries against all points | 1.6 / 1.8 | 2.8 / 3.0 | 0.5 / 0.5 | 1.0 / 1.0 |
 | Apple M4 | all points as queries | 117 / 149 | 358 / 458 | 1.1 / 1.1 | 1.3 / 1.2 |
@@ -140,12 +142,12 @@ Conditions:
 - The laptop was in use for other work during its runs, so its times vary more than the times of the Apple M4.
 - FAISS returns float32 distances from the expanded formula. It gave the exact neighbors for all queries of SIFT1M and for 99.99 % of the queries of GloVe-100.
 
-Cases where fastdist is not faster:
+Cases where exactdist is not faster:
 
 - On a CPU without AVX-VNNI or `SDOT`, the search uses the float32 screen. With this screen on the Apple M4, the 10,000 queries take 4.4 s and 4.2 s, more than FAISS.
 - For a few thousand points or fewer, the time of both tools is a few milliseconds.
 - In 3 dimensions or fewer, a kd-tree is as fast or faster.
-- FAISS also runs on GPUs and has approximate indexes, which are much faster when an approximate result is sufficient. fastdist has neither.
+- FAISS also runs on GPUs and has approximate indexes, which are much faster when an approximate result is sufficient. exactdist has neither.
 
 The comparison covers two datasets and two machines. The scripts are in `bench/` (`real.py`, `faiss_worker.py`).
 
@@ -171,16 +173,16 @@ cargo test --release                        # exactness tests against the plain 
 cargo test                                  # the same tests with overflow checks
 tests/cli.sh                                # command line against NumPy and SciPy
 python/.venv/bin/python -m pytest python/tests
-Rscript r/fastdist/tests/test-fastdist.R
+Rscript r/exactdist/tests/test-exactdist.R
 ```
 
 ## Layout
 
 ```
-crates/fastdist       Rust core: exact loops, kernels, kNN search, distance matrix, file formats
-crates/fastdist-cli   command line tool
+crates/exactdist       Rust core: exact loops, kernels, kNN search, distance matrix, file formats
+crates/exactdist-cli   command line tool
 python/               Python package (PyO3)
-r/fastdist/           R package (extendr)
+r/exactdist/           R package (extendr)
 bench/                benchmark scripts
 tests/cli.sh          end-to-end checks of the command line tool
 ```

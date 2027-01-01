@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests, release build
+        run: cargo test --release
+      - name: Tests, debug build (overflow checks)
+        run: cargo test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Command line checks
+        if: runner.os != 'Windows'
+        run: |
+          python -m pip install numpy scipy
+          bash tests/cli.sh
+
+  msrv:
+    name: Minimum Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - run: cargo check --release --all-targets
+
+  python:
+    name: Python (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: python
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install
+        run: python -m pip install ./python pytest scipy
+      - name: Tests
+        run: pytest -q python/tests
+
+  r:
+    name: R
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: r-lib/actions/setup-r@v2
+      - name: Install from the repository and test
+        run: |
+          R CMD INSTALL r/yadist
+          Rscript r/yadist/tests/test-yadist.R
+      - name: Build the source package, install it and test
+        run: |
+          bash r/build.sh
+          mkdir "$RUNNER_TEMP/lib"
+          cp r/yadist_*.tar.gz "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          R CMD INSTALL --library=lib yadist_*.tar.gz
+          R_LIBS=lib Rscript "$GITHUB_WORKSPACE/r/yadist/tests/test-yadist.R"
